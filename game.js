@@ -130,6 +130,7 @@ const HEAL_SPOTS = [[-6, 0], [16, -18], [-22, 20], [26, 12], [0, -12]];
 const STAGES = [
   { // 1: 野外
     title: "ステージ1",
+    cowBoss: true,
     build() {
       addSolid(-8, -10, 12, 3, 1, 0xcc9966);
       addSolid(10, -14, 1, 3, 14, 0xcc9966);
@@ -148,6 +149,7 @@ const STAGES = [
   },
   { // 2: 駐車場
     title: "ステージ2 駐車場",
+    ufoBoss: true,
     bossRadius: 3, bossFlying: true, bossAttack: "beam",
     groundColor: 0x777a80,
     build() {
@@ -444,7 +446,8 @@ function drawHearts() {
   heartsEl.textContent = "❤".repeat(hearts) + "♡".repeat(maxHearts - hearts);
 }
 drawHearts();
-document.getElementById("retry").addEventListener("click", () => location.reload());
+document.getElementById("retry").addEventListener("click", () => retryStage());
+document.getElementById("restart").addEventListener("click", () => location.reload());
 document.getElementById("clearRestart").addEventListener("click", () => location.reload());
 
 const HEAL_AMOUNT = 5; // まちがった銃で撃ったときの、敵の回復量
@@ -658,6 +661,27 @@ const msg = document.getElementById("msg");
 // 地面に落ちている銃(答えが書いてある)。近づくと拾える
 const groundGuns = [];
 
+// 銃のまわりの青いオーラ(障害物の向こうにあっても見える)
+const auraMaterial = (() => {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(80, 200, 255, 0.9)");
+  grad.addColorStop(0.4, "rgba(30, 120, 255, 0.6)");
+  grad.addColorStop(1, "rgba(0, 60, 255, 0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(c),
+    transparent: true,
+    depthTest: false, // 手前の壁に隠れないようにする
+    depthWrite: false,
+    fog: false,
+  });
+})();
+
 function addGroundGun(x, z, answer, needLeave = false) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
@@ -666,6 +690,9 @@ function addGroundGun(x, z, answer, needLeave = false) {
   );
   body.castShadow = true;
   g.add(body);
+  const aura = new THREE.Sprite(auraMaterial);
+  aura.scale.set(2, 2, 1);
+  g.add(aura);
   const label = makeLabel(String(answer));
   label.scale.set(1.2, 0.6, 1);
   label.position.y = 0.8;
@@ -732,6 +759,32 @@ function setupGame(key) {
   startStage();
 }
 
+// チェックポイント: ステージが始まったときのポイントと強さを覚えておく
+let checkpoint = null;
+function saveCheckpoint() {
+  checkpoint = {
+    points, maxHearts, playerDamage, moveSpeed,
+    levels: upgrades.map((u) => u.level),
+  };
+}
+
+// 死んでしまったら、チェックポイント(今のステージの最初)からやり直す
+function retryStage() {
+  clearBattle();
+  ({ points, maxHearts, playerDamage, moveSpeed } = checkpoint);
+  upgrades.forEach((u, i) => (u.level = checkpoint.levels[i]));
+  hearts = maxHearts;
+  invincible = 0;
+  drawHearts();
+  hitEl.style.opacity = 0;
+  resetKeys();
+  gameOver = false;
+  document.getElementById("gameover").style.display = "none";
+  stage--; // startStageで1つ増えるので、同じステージになる
+  startStage();
+  renderer.domElement.requestPointerLock();
+}
+
 // 新しいステージ: マップを切りかえて敵を並べなおす。ステージが進むほど敵が1体ずつ増え、ボスの体力も100ずつ増える
 function startStage() {
   stage++;
@@ -754,6 +807,7 @@ function startStage() {
     addGroundGun(gunSpots[i][0], gunSpots[i][1], en.answer);
   }
   renderUpgrades();
+  saveCheckpoint();
   msg.textContent = `${STAGES[stage - 1].title} スタート`;
 }
 
@@ -1028,18 +1082,22 @@ const DRAGON_RAGE_COLOR = 0xcc2211;
 const DRAGON_FLY_Y = 8;          // ふだん飛んでいる高さ
 const DRAGON_BREATH_Y = 3.5;     // ブレスを吐くときの高さ
 const BREATH_WARN = 1.5;         // ブレスの予告時間
+const BREATH_LOCK = 0.3;         // 向きを止めてから、炎が出るまでの待ち時間
+const BREATH_REST = 6;           // ブレスのあと、次の攻撃まで飛んでいる時間
 const BREATH_TIME = 1.8;         // ブレスを吐いている時間
 const BREATH_RANGE = 40;         // ブレスが届く距離
 const BREATH_HALF_ANGLE = 0.2;   // ブレスの広がり(左右それぞれ。ラジアン)
 const BREATH_TURN = 0.3;         // ブレス中に向きを変える速さ
 const DIVE_WARN = 1.2;           // 突進の予告時間
 const DIVE_TIME = 0.8;           // 空から地面まで突っこむ時間
-const FIREBALL_INTERVAL = 3.5;   // 怒り状態の火の玉の間隔
-const FIREBALL_RADIUS = 3.5;
-const FIREBALL_WARN = 1.4;
-
+const RAGE_STUN_TIME = 3;        // 怒った直後に動けない時間
+const FIREBALL_INTERVAL = 12;    // 怒り状態の超巨大火の玉の間隔
+const FIREBALL_WARN = 5;         // 火の玉が落ち始めるまでの時間(この間に端へ逃げる)
+const FIREBALL_FALL = 1;         // 火の玉が落ちる時間
+const FIREBALL_BLAST = 0.8;      // 爆発が広がって見える時間
+const FIREBALL_SAFE_EDGE = 6;    // 外の壁からこの距離までは安全
 const flames = [];     // ブレスの炎の粒
-const fireballs = [];  // 怒り状態の火の玉
+let megaFire = null;   // 怒り状態の超巨大火の玉
 let diveMarker = null; // 突進してくる場所の目印
 const flameGeo = new THREE.SphereGeometry(0.5, 8, 8);
 const flameMats = [0xff5511, 0xff9922, 0xffcc33].map(
@@ -1130,18 +1188,21 @@ function dragonMove(en, dt, time) {
   // 体力が半分になったら怒り状態
   if (!en.raged && en.hp <= en.maxHp / 2) {
     en.raged = true;
-    msg.textContent = "ドラゴンが怒った! 空から大きな火の玉が来る!";
+    // 怒った直後は、攻撃をやめて少しのあいだ動けない
+    en.mode = "stun";
+    en.modeTime = RAGE_STUN_TIME;
+    if (diveMarker) scene.remove(diveMarker);
+    diveMarker = null;
+    msg.textContent = "ドラゴンが怒った! 3秒間動けない! チャンス!";
   }
   if (en.raged) {
     en.fireTimer -= dt;
-    if (en.fireTimer <= 0) {
-      en.fireTimer = FIREBALL_INTERVAL;
-      const x = player.position.x;
-      const z = player.position.z;
-      fireballs.push({ x, z, t: 0, marker: makeDangerCircle(x, z, FIREBALL_RADIUS), ball: null });
+    // ブレスや突進の途中ではなく、飛んでいるときに始める
+    if (en.fireTimer <= 0 && en.mode === "fly") {
+      en.mode = "mega";
+      startMegaFire();
     }
   }
-
   en.modeTime -= dt;
   if (en.mode === "fly") {
     // 空を大きく回りながら飛ぶ
@@ -1160,14 +1221,27 @@ function dragonMove(en, dt, time) {
         msg.textContent = "ドラゴンが空から突っこんでくる! 赤い円から逃げて!";
       } else {
         en.mode = "breathWarn";
-        en.modeTime = BREATH_WARN;
+        en.modeTime = BREATH_WARN + BREATH_LOCK;
         en.nextAttack = "dive";
         msg.textContent = "ドラゴンが息を吸いこんだ! 障害物にかくれて!";
       }
     }
+  } else if (en.mode === "mega") {
+    // 真ん中の空で、火の玉が爆発し終わるまで羽ばたき続ける
+    const k = Math.min(1, dt * 2);
+    pos.x += (0 - pos.x) * k;
+    pos.z += (0 - pos.z) * k;
+    pos.y += (DRAGON_FLY_Y - pos.y) * k;
+    en.mesh.rotation.y = toPlayer;
+    if (!megaFire) {
+      en.mode = "fly";
+      en.modeTime = 3;
+      en.fireTimer = FIREBALL_INTERVAL;
+    }
   } else if (en.mode === "breathWarn") {
     pos.y += (DRAGON_BREATH_Y - pos.y) * Math.min(1, dt * 3);
-    en.mesh.rotation.y = toPlayer;
+    // 発射の直前は向きを変えない
+    if (en.modeTime > BREATH_LOCK) en.mesh.rotation.y = toPlayer;
     en.mesh.material.color.setHex(Math.floor(en.modeTime * 10) % 2 ? 0xff9922 : baseColor);
     if (en.modeTime <= 0) {
       en.mode = "breath";
@@ -1195,7 +1269,7 @@ function dragonMove(en, dt, time) {
     if (inCone && dist < BREATH_RANGE && !isHidden(mouth)) damagePlayer();
     if (en.modeTime <= 0) {
       en.mode = "fly";
-      en.modeTime = 3;
+      en.modeTime = BREATH_REST;
     }
   } else if (en.mode === "diveWarn") {
     en.mesh.rotation.y = Math.atan2(en.target.x - pos.x, en.target.z - pos.z);
@@ -1241,37 +1315,118 @@ function updateDragonAttacks(dt) {
       flames.splice(i, 1);
     }
   }
-  for (let i = fireballs.length - 1; i >= 0; i--) {
-    const f = fireballs[i];
-    f.t += dt;
-    if (!f.ball) {
-      if (f.t < FIREBALL_WARN) continue;
-      f.ball = new THREE.Mesh(new THREE.SphereGeometry(2, 16, 16), flameMats[0]);
-      f.ball.position.set(f.x, 20, f.z);
-      scene.add(f.ball);
-      continue;
+  updateMegaFire(dt);
+}
+
+// 超巨大火の玉を出す(危ない場所を赤い四角で知らせる)
+function startMegaFire() {
+  const size = (FIELD_X - FIREBALL_SAFE_EDGE) * 2;
+  const marker = new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size),
+    new THREE.MeshBasicMaterial({ color: 0xff2222, transparent: true, opacity: 0.45 })
+  );
+  marker.rotation.x = -Math.PI / 2;
+  marker.position.y = 0.07;
+  scene.add(marker);
+  const ball = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 32, 24),
+    new THREE.MeshBasicMaterial({ color: 0xff5511, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+  );
+  ball.position.set(0, 24, 0);
+  scene.add(ball);
+  megaFire = { marker, ball, t: 0, hit: false };
+}
+
+function updateMegaFire(dt) {
+  if (!megaFire) return;
+  const f = megaFire;
+  f.t += dt;
+  const half = FIELD_X - FIREBALL_SAFE_EDGE;
+  if (f.t < FIREBALL_WARN) {
+    // 空でだんだん大きくなる
+    f.ball.scale.setScalar(1 + 9 * (f.t / FIREBALL_WARN));
+    f.marker.material.opacity = 0.35 + 0.15 * Math.sin(f.t * 10);
+    msg.textContent = `超巨大な火の玉が来る! 端っこへ逃げて! あと${Math.ceil(FIREBALL_WARN + FIREBALL_FALL - f.t)}`;
+  } else if (f.t < FIREBALL_WARN + FIREBALL_FALL) {
+    f.ball.position.y = 24 * (1 - (f.t - FIREBALL_WARN) / FIREBALL_FALL);
+  } else {
+    // 着地: 爆発が広がる。端っこにいなければダメージ(1回だけ)
+    if (!f.hit) {
+      f.hit = true;
+      f.ball.position.y = 0;
+      if (Math.abs(player.position.x) < half && Math.abs(player.position.z) < half) damagePlayer();
     }
-    f.ball.position.y -= 28 * dt;
-    if (f.ball.position.y > 1) continue;
-    const near = Math.hypot(player.position.x - f.x, player.position.z - f.z) < FIREBALL_RADIUS;
-    if (near) damagePlayer();
-    scene.remove(f.marker);
-    scene.remove(f.ball);
-    fireballs.splice(i, 1);
+    const blast = (f.t - FIREBALL_WARN - FIREBALL_FALL) / FIREBALL_BLAST;
+    f.ball.scale.setScalar(10 + (half - 10) * Math.min(1, blast));
+    f.ball.material.opacity = 0.85 * Math.max(0, 1 - blast);
+    if (blast >= 1) removeMegaFire();
   }
 }
 
+function removeMegaFire() {
+  if (!megaFire) return;
+  scene.remove(megaFire.marker);
+  scene.remove(megaFire.ball);
+  megaFire = null;
+}
 // 炎・火の玉・目印を片づける
 function clearDragonAttacks() {
   for (const f of flames) scene.remove(f.mesh);
-  for (const f of fireballs) {
-    scene.remove(f.marker);
-    if (f.ball) scene.remove(f.ball);
-  }
+  removeMegaFire();
   if (diveMarker) scene.remove(diveMarker);
   flames.length = 0;
-  fireballs.length = 0;
   diveMarker = null;
+}
+
+// ===== 牛とUFOのボスの見た目 =====
+// 敵の体に部品を1つ足す
+function addPart(en, geometry, color, x, y, z) {
+  const part = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color }));
+  part.position.set(x, y, z);
+  part.castShadow = true;
+  en.mesh.add(part);
+  return part;
+}
+
+// 箱の敵を牛の見た目に変える(顔は+zの向き)
+function makeCow(en) {
+  en.cow = true;
+  en.color = 0xffffff;
+  en.mesh.geometry = new THREE.BoxGeometry(2, 1.6, 2.8);
+  en.mesh.material.color.setHex(en.color);
+  addPart(en, new THREE.BoxGeometry(1.2, 1.2, 0.9), 0xffffff, 0, 0.7, 1.75);  // 頭
+  addPart(en, new THREE.BoxGeometry(0.9, 0.5, 0.3), 0xffaaaa, 0, 0.35, 2.3);  // 鼻
+  for (const side of [-1, 1]) {
+    addPart(en, new THREE.SphereGeometry(0.12, 8, 8), 0x111111, side * 0.32, 0.9, 2.23);          // 目
+    addPart(en, new THREE.SphereGeometry(0.08, 8, 8), 0x884444, side * 0.2, 0.35, 2.46);          // 鼻の穴
+    addPart(en, new THREE.ConeGeometry(0.15, 0.6, 8), 0xeecc88, side * 0.45, 1.55, 1.7);          // 角
+    addPart(en, new THREE.BoxGeometry(0.45, 0.25, 0.2), 0x222222, side * 0.8, 1.05, 1.6);         // 耳
+    for (const z of [-1, 1]) {
+      addPart(en, new THREE.BoxGeometry(0.45, 0.85, 0.45), 0xeeeeee, side * 0.7, -1.18, z);      // 足
+    }
+    addPart(en, new THREE.BoxGeometry(0.04, 0.8, 0.9), 0x222222, side * 1.01, 0.15, side * 0.4); // 横のぶち
+  }
+  addPart(en, new THREE.BoxGeometry(1, 0.04, 1.1), 0x222222, 0.3, 0.81, -0.5);   // 背中のぶち
+  addPart(en, new THREE.BoxGeometry(0.12, 1.2, 0.12), 0x222222, 0, -0.1, -1.46); // しっぽ
+}
+
+// 箱の敵をUFOの見た目に変える
+function makeUfo(en) {
+  en.ufo = true;
+  en.color = 0xaab4c4;
+  const disc = new THREE.SphereGeometry(2, 32, 16);
+  disc.scale(1, 0.35, 1);
+  en.mesh.geometry = disc;
+  en.mesh.material.color.setHex(en.color);
+  const dome = addPart(en, new THREE.SphereGeometry(0.9, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), 0x66ddff, 0, 0.5, 0);
+  dome.material.transparent = true;
+  dome.material.opacity = 0.7;
+  // まわりに光るライトをつける
+  for (let i = 0; i < 8; i++) {
+    const ang = (Math.PI * 2 * i) / 8;
+    const light = addPart(en, new THREE.SphereGeometry(0.2, 10, 10), 0xffee33, Math.cos(ang) * 1.9, -0.1, Math.sin(ang) * 1.9);
+    light.material.emissive.setHex(0xaa8800);
+  }
 }
 
 // ボスの問題を新しいものに変える(前の問題の銃は使えなくなる)
@@ -1297,6 +1452,8 @@ function spawnBoss() {
     boss.slime = true;
     makeSlime(boss);
   }
+  if (st.cowBoss) makeCow(boss);
+  if (st.ufoBoss) makeUfo(boss);
   if (st.octopusBoss) makeOctopus(boss);
   if (st.dragonBoss) makeDragon(boss);
   placeBossGuns(boss.answer);
@@ -1362,10 +1519,8 @@ function defeat(en) {
   }
 }
 
-// 管理者用: 一時停止画面のボタンで先に進む(ザコ戦中ならボス戦へ、ボス戦中なら次のステージへ)
-function adminClearStage() {
-  // ボスをたおして次のステージを待っている間は、何もしない(2つ進むのを防ぐ)
-  if (bossSpawned && !enemies.some((e) => e.boss && e.alive)) return;
+// 敵・弾・落ちてくる岩・銃・ボスの攻撃をぜんぶ片づける
+function clearBattle() {
   // 敵・弾・落ちてくる岩・銃をぜんぶ片づける
   for (const en of enemies) {
     scene.remove(en.mesh);
@@ -1390,6 +1545,13 @@ function adminClearStage() {
   enemies.length = 0;
   clearOctopusAttacks();
   clearDragonAttacks();
+}
+
+// 管理者用: 一時停止画面のボタンで先に進む(ザコ戦中ならボス戦へ、ボス戦中なら次のステージへ)
+function adminClearStage() {
+  // ボスをたおして次のステージを待っている間は、何もしない(2つ進むのを防ぐ)
+  if (bossSpawned && !enemies.some((e) => e.boss && e.alive)) return;
+  clearBattle();
 
   if (!bossSpawned) {
     spawnBoss();
@@ -1757,7 +1919,16 @@ function setupTouchControls() {
   document.getElementById("shootBtn").addEventListener("pointerdown", () => {
     if (started && !paused && !gameOver) shootGun();
   });
-  document.getElementById("pauseBtn").addEventListener("click", openPause);
+  // clickは2本目の指では反応しないので、pointerdownを使う(移動しながらでも押せる)
+  document.getElementById("pauseBtn").addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    // 一時停止したら、スティックは真ん中にもどす
+    stickId = null;
+    stick.x = 0;
+    stick.y = 0;
+    knob.style.transform = "";
+    openPause();
+  });
 }
 if (isTouch) setupTouchControls();
 
@@ -1876,6 +2047,14 @@ function loop() {
       octopusMove(en, dt, time);
     } else if (en.boss) {
       bossMove(en, dt, a);
+      // 牛はプレイヤー(突進中は進む向き)を向き、UFOはくるくる回る
+      if (en.cow) {
+        const look = en.mode === "charge"
+          ? en.dashDir
+          : player.position.clone().sub(en.mesh.position);
+        en.mesh.rotation.y = Math.atan2(look.x, look.z);
+      }
+      if (en.ufo) en.mesh.rotation.y += dt * 2;
       // 突進中・ビーム中・スタン中はこの押し出しをしない(壁にぶつかって止まる動きは別で処理している)
       if (en.mode === "patrol" || en.mode === "windup") {
         pushOutOfSolids(en.mesh.position, en.w / 2, en.h, en.baseY);
@@ -1955,7 +2134,7 @@ function loop() {
         const e = en.mesh.position;
         const reach = en.w / 2 + 0.2;
         if (Math.abs(p.x - e.x) < reach && Math.abs(p.z - e.z) < reach &&
-            (en.dragon ? Math.abs(p.y - e.y) < en.h / 2 + 0.2 : p.y > 0 && p.y < en.h)) {
+            (en.dragon || en.ufo ? Math.abs(p.y - e.y) < en.h / 2 + 0.2 : p.y > 0 && p.y < en.h)) {
           remove = true;
           if (en.answer === b.answer) {
             en.hp -= playerDamage;
