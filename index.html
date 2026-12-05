@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>3D ジャンプ</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #222; }
@@ -37,6 +38,10 @@
     align-items: center; justify-content: center; gap: 20px;
     background: rgba(10, 20, 40, 0.9); color: #fff; font-family: sans-serif;
   }
+  /* 画面に入りきらないときは下にスクロールできる(入りきるときは真ん中に表示) */
+  #start { overflow-y: auto; }
+  #start > * { flex-shrink: 0; }
+  #start::before, #start::after { content: ""; margin: auto; }
   #start h1 { font-size: 48px; margin: 0; }
   #start ul { font-size: 18px; line-height: 1.8; max-width: 640px; padding: 0 16px 0 32px; }
   #ops { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; font-size: 20px; }
@@ -53,6 +58,56 @@
     background: rgba(0, 0, 0, 0.7); color: #fff; font: 48px sans-serif;
   }
   #gameover button { font-size: 24px; padding: 8px 24px; }
+  #pause {
+    position: fixed; inset: 0; z-index: 10; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    background: rgba(10, 20, 40, 0.9); color: #fff; font-family: sans-serif;
+  }
+  #pause h2 { font-size: 36px; margin: 0; }
+  #pauseUpgrades { display: flex; flex-direction: column; gap: 10px; min-width: 360px; }
+  .upgrade-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 16px;
+    background: rgba(255, 255, 255, 0.08); padding: 8px 14px; border-radius: 6px;
+    font-size: 18px;
+  }
+  .upgrade-row button { font-size: 16px; padding: 6px 14px; cursor: pointer; }
+  .upgrade-row button:disabled { cursor: default; opacity: 0.5; }
+  #resume { font-size: 24px; padding: 10px 28px; cursor: pointer; }
+  #clear {
+    position: fixed; inset: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    background: rgba(20, 60, 20, 0.85); color: #fff; font: 48px sans-serif;
+  }
+  #clear button { font-size: 24px; padding: 8px 24px; }
+  #tutorial {
+    position: fixed; left: 50%; top: 70px; transform: translateX(-50%); display: none;
+    background: rgba(0, 0, 0, 0.75); color: #fff; font: 20px sans-serif;
+    padding: 10px 18px; border-radius: 8px; max-width: 80%; pointer-events: none;
+  }
+  #tutorialEnd { display: none; }
+  /* タブレット用のボタンとスティック(指で操作する端末だけ表示) */
+  #touch { display: none; }
+  body.touch { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  body.touch canvas, #stick, #touch button { touch-action: none; }
+  body.touch #touch { display: block; }
+  body.touch #start { touch-action: pan-y; }
+  body.touch #ui { bottom: auto; top: 12px; }
+  body.touch #tutorial { top: 150px; }
+  #stick {
+    position: fixed; left: 32px; bottom: 32px; width: 150px; height: 150px; border-radius: 50%;
+    background: rgba(0, 0, 0, 0.35); border: 3px solid rgba(255, 255, 255, 0.6);
+  }
+  #knob {
+    position: absolute; left: 45px; top: 45px; width: 60px; height: 60px; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.8); pointer-events: none;
+  }
+  #touch button {
+    position: fixed; border-radius: 50%; border: 3px solid #fff; color: #fff;
+    background: rgba(0, 0, 0, 0.45); font: bold 18px sans-serif;
+  }
+  #shootBtn { right: 32px; bottom: 120px; width: 110px; height: 110px; }
+  #jumpBtn { right: 160px; bottom: 32px; width: 90px; height: 90px; }
+  #pauseBtn { right: 32px; bottom: 32px; width: 70px; height: 70px; }
 </style>
 </head>
 <body>
@@ -62,10 +117,14 @@
     <li>敵の頭の上の問題を見て、答えが書いてある銃を探して拾おう</li>
     <li>銃は右クリックで撃つ(答えが合う敵にだけダメージ。まちがうと敵が回復!)</li>
     <li>移動: WASD または矢印キー / ジャンプ: スペース / 見回し: マウス</li>
+    <li>タブレット: 左のスティックで移動、画面をなぞって見回し、右のボタンで撃つ・ジャンプ・一時停止</li>
     <li>ハートは3つ。敵の弾に当たると1つ減る</li>
-    <li>敵を全部たおすとボスが登場! ボスをたおすと次のウェーブへ(クリアなし)</li>
-    <li>敵をたおすとポイントがもらえる。1:体力 2:攻撃力 3:足の速さ のキーで強くなれる</li>
+    <li>敵を全部たおすとボスが登場! ボスをたおすと次のステージへ(全5ステージ)</li>
+    <li>ステージごとに障害物が変わる: 1野外 → 2トンネル → 3都会の町 → 4橋の上 → 5ラスボスのお城</li>
+    <li>ステージ5のラスボスをたおすとゲームクリア!</li>
+    <li>敵をたおすとポイントがもらえる。Pキーで一時停止して、ポイントで強化できる</li>
   </ul>
+  <button id="tutorialStart">チュートリアル<small>はじめての人はこちら</small></button>
   <div>計算の種類(いくつでも選べる)</div>
   <div id="ops">
     <label><input type="checkbox" value="＋"> たし算 ＋</label>
@@ -76,18 +135,36 @@
   </div>
   <div>難易度をえらんでスタート</div>
   <div class="diffs">
-    <button data-diff="easy">かんたん<small>敵2体 / ボスHP 200</small></button>
-    <button data-diff="normal">ふつう<small>敵5体 / ボスHP 500</small></button>
-    <button data-diff="hard">むずかしい<small>敵10体 / ボスHP 1000</small></button>
+    <button data-diff="easy">かんたん<small>敵2体 / ボスHP 200 / 突進なし</small></button>
+    <button data-diff="normal">ふつう<small>敵2体 / ボスHP 200</small></button>
+    <button data-diff="hard">むずかしい<small>敵5体 / ボスHP 500</small></button>
   </div>
 </div>
+<div id="tutorial"></div>
 <div id="hearts"></div>
 <div id="upgrades"></div>
 <div id="hit"></div>
 <div id="cross">+</div>
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <button id="shootBtn">撃つ</button>
+  <button id="jumpBtn">ジャンプ</button>
+  <button id="pauseBtn">停止<br>強化</button>
+</div>
 <div id="gameover">
   <div id="gameover-text">ゲームオーバー</div>
   <button id="retry">もう一度</button>
+</div>
+<div id="clear">
+  <div>ゲームクリア!</div>
+  <button id="clearRestart">もう一度</button>
+</div>
+<div id="pause">
+  <h2>一時停止中</h2>
+  <div id="pauseUpgrades"></div>
+  <button id="resume">ゲームにもどる(P)</button>
+  <button id="tutorialEnd">チュートリアルを終わる</button>
+  <button id="adminClear">管理者用: 先に進む</button>
 </div>
 <div id="ui">
   <span id="msg">答えが書いてある銃を探して拾おう</span>

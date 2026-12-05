@@ -10,8 +10,10 @@ const BOSS_CHARGE_INTERVAL = 7; // 突進の間隔
 const BOSS_WINDUP = 1; // 突進前の予備動作(赤く点滅)
 const BOSS_CHARGE_MAX_TIME = 5; // 壁にぶつからなくても、これで止まる(保険)
 const BOSS_STUN_TIME = 1.5;
-const BOSS_CHARGE_SPEED = 20;
+const BOSS_CHARGE_SPEED = 30; // 元の20の1.5倍
 const BOSS_RAIN_INTERVAL = 5; // 降ってくる攻撃の間隔
+const BEAM_LOCK_TIME = 0.3; // ビーム発射の何秒前にねらいが固定されるか(この間に横へ逃げればよけられる)
+const BEAM_FIRE_TIME = 0.35; // ビーム発射後、表示が消えるまで
 const RAIN_WARN = 1.2; // 落ちてくるまでの警告時間
 const RAIN_RADIUS = 1.6;
 const ENEMY_SHOT_INTERVAL = 2.5;
@@ -26,12 +28,13 @@ renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb);
+scene.background = new THREE.Color(0xaee2ff);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 0.8));
-const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x999999, 1.0);
+scene.add(hemiLight);
+const sun = new THREE.DirectionalLight(0xffffff, 0.9);
 sun.position.set(5, 10, 5);
 sun.castShadow = true;
 sun.shadow.camera.left = -30;
@@ -43,16 +46,41 @@ scene.add(sun);
 // 地面
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(200, 200),
-  new THREE.MeshStandardMaterial({ color: 0x4a7a4a })
+  new THREE.MeshStandardMaterial({ color: 0x7fbf6a })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
-scene.add(new THREE.GridHelper(200, 100, 0x000000, 0x335533));
+const grid = new THREE.GridHelper(200, 100, 0x447744, 0x66a055);
+scene.add(grid);
+
+// 当たり判定のない飾り(車のタイヤ、駐車場の線、いかだの丸太など)
+const decorations = [];
+function addDecoration(geometry, color, x, y, z) {
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color }));
+  mesh.position.set(x, y, z);
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  decorations.push(mesh);
+  return mesh;
+}
+
+// 車を1台置く(車体と屋根は当たり判定あり、タイヤは飾り)
+function addCar(x, z, color) {
+  addSolid(x, z, 2.4, 1.1, 4.6, color);
+  addSolid(x, z + 0.3, 2.1, 2, 2.4, 0x334455);
+  addDecoration(new THREE.BoxGeometry(2.15, 0.15, 2.45), color, x, 2.05, z + 0.3);
+  const wheel = new THREE.CylinderGeometry(0.45, 0.45, 0.3, 16);
+  for (const dx of [-1.25, 1.25]) {
+    for (const dz of [-1.5, 1.5]) {
+      addDecoration(wheel, 0x222222, x + dx, 0.45, z + dz).rotation.z = Math.PI / 2;
+    }
+  }
+}
 
 // 当たり判定のある障害物(壁・箱)。中心(x,z)、底面y=0、大きさ(w,h,d)
 const solids = [];
-function addSolid(x, z, w, h, d, color) {
+function addSolid(x, z, w, h, d, color, boundary = false, visible = true) {
   const mesh = new THREE.Mesh(
     new THREE.BoxGeometry(w, h, d),
     new THREE.MeshStandardMaterial({ color })
@@ -60,39 +88,179 @@ function addSolid(x, z, w, h, d, color) {
   mesh.position.set(x, h / 2, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
+  mesh.visible = visible;
   scene.add(mesh);
   const solid = {
     minX: x - w / 2, maxX: x + w / 2,
     minY: 0, maxY: h,
     minZ: z - d / 2, maxZ: z + d / 2,
+    boundary, mesh,
   };
   solids.push(solid);
   return { mesh, solid };
 }
 
-// 外周の壁
-const FIELD = 30;
+// 前のステージの壁・柱などを片づける(ボスが突進で貫通しても、外周の壁だけは止める)
+function clearMap() {
+  for (const s of solids) scene.remove(s.mesh);
+  solids.length = 0;
+  for (const d of decorations) scene.remove(d);
+  decorations.length = 0;
+}
+
 const WALL_T = 1;
 const WALL_H = 4;
-addSolid(0, -FIELD, FIELD * 2 + WALL_T, WALL_H, WALL_T, 0x888888);
-addSolid(0, FIELD, FIELD * 2 + WALL_T, WALL_H, WALL_T, 0x888888);
-addSolid(-FIELD, 0, WALL_T, WALL_H, FIELD * 2 + WALL_T, 0x888888);
-addSolid(FIELD, 0, WALL_T, WALL_H, FIELD * 2 + WALL_T, 0x888888);
+// 全ステージ共通の広さ(中心から外周の壁までの長さ)
+const FIELD_SIZE = 30;
+let FIELD_X = FIELD_SIZE;
+let FIELD_Z = FIELD_SIZE;
 
-// 内側の壁
-addSolid(-8, -10, 12, 3, 1, 0xaa7755);
-addSolid(10, -14, 1, 3, 14, 0xaa7755);
-addSolid(0, 8, 8, 2, 1, 0xaa7755);
-addSolid(-20, -6, 1, 3, 10, 0xaa7755);
-addSolid(20, 5, 10, 3, 1, 0xaa7755);
-addSolid(-14, 12, 1, 3, 8, 0xaa7755);
-addSolid(14, 0, 6, 2.5, 1, 0xaa7755);
-addSolid(-4, -18, 8, 3, 1, 0xaa7755);
-addSolid(22, -10, 1, 3, 8, 0xaa7755);
+// 敵・銃・ハートを置く場所(全ステージ共通。障害物と重なる場合は自動で少しずらす)
+const ENEMY_SPOTS = [
+  [-5, -6], [4, -7], [15, -5], [-15, 5], [6, 15],
+  [-20, -18], [20, 15], [-10, 22], [22, -22], [-24, 10],
+];
+const GUN_SPOTS = [
+  [-2, 4], [8, 3], [-12, -6], [12, 8], [-8, 14], [18, -12],
+  [-20, -15], [0, -20], [14, 20], [-18, 18], [24, 0], [-26, -5],
+];
+const HEAL_SPOTS = [[-6, 0], [16, -18], [-22, 20], [26, 12], [0, -12]];
 
-// 柱
-for (const [x, z] of [[6, 4], [-8, 4], [-16, -12], [8, -4], [-10, -24], [18, 22], [-24, 0], [4, -24]]) {
-  addSolid(x, z, 2, 3, 2, 0x998877);
+// ステージごとの違いは障害物だけ(空・地面・照明・広さはどれも同じ)
+const STAGES = [
+  { // 1: 野外
+    title: "ステージ1",
+    build() {
+      addSolid(-8, -10, 12, 3, 1, 0xcc9966);
+      addSolid(10, -14, 1, 3, 14, 0xcc9966);
+      addSolid(0, 8, 8, 2, 1, 0xcc9966);
+      addSolid(-20, -6, 1, 3, 10, 0xcc9966);
+      addSolid(20, 5, 10, 3, 1, 0xcc9966);
+      addSolid(-14, 12, 1, 3, 8, 0xcc9966);
+      addSolid(14, 0, 6, 2.5, 1, 0xcc9966);
+      addSolid(-4, -18, 8, 3, 1, 0xcc9966);
+      addSolid(22, -10, 1, 3, 8, 0xcc9966);
+
+      for (const [x, z] of [[6, 4], [-8, 4], [-16, -12], [8, -4], [-10, -24], [18, 22], [-24, 0], [4, -24]]) {
+        addSolid(x, z, 2, 3, 2, 0xbbaa99);
+      }
+    },
+  },
+  { // 2: 駐車場
+    title: "ステージ2 駐車場",
+    bossRadius: 3, bossFlying: true, bossAttack: "beam",
+    groundColor: 0x777a80,
+    build() {
+      const colors = [0xdd4444, 0x3377dd, 0xeecc33, 0xffffff, 0x44aa66];
+      let n = 0;
+      for (const z of [-20, -9, 9, 22]) {
+        // 白い線で区切った駐車スペース。ところどころに車がとまっている
+        for (let x = -22; x <= 22; x += 4.4) {
+          addDecoration(new THREE.BoxGeometry(0.15, 0.02, 5.5), 0xffffff, x, 0.02, z);
+        }
+        for (const x of [-19.8, -11, -2.2, 6.6, 15.4]) {
+          const shift = z > 0 ? 4.4 : 0;
+          addCar(x + shift, z, colors[n++ % colors.length]);
+        }
+      }
+    },
+  },  { // 3: 都会の町
+    title: "ステージ3 都会の町",
+    slimeBoss: true,
+    build() {
+      const buildings = [
+        [-14, -14, 8, 10, 8, 0x99aabb],
+        [14, -14, 8, 14, 8, 0xaabbcc],
+        [-14, 14, 8, 8, 8, 0x8899bb],
+        [14, 14, 8, 12, 8, 0x99aabb],
+        [-22, 0, 6, 9, 10, 0xaabbcc],
+        [22, 0, 6, 11, 10, 0x8899bb],
+        [0, -22, 10, 7, 6, 0x99aabb],
+        [0, 22, 10, 13, 6, 0xaabbcc],
+      ];
+      for (const [x, z, w, h, d, color] of buildings) addSolid(x, z, w, h, d, color);
+    },
+  },
+  { // 4: 海にうかぶ大きないかだ
+    title: "ステージ4 海のいかだ",
+    octopusBoss: true,
+    bossRadius: 3,
+    groundColor: 0x2288cc, // いかだの外は海
+    sea: true,
+    build() {
+      // いかだの丸太(足元の飾り)
+      const log = new THREE.BoxGeometry(1.85, 0.2, FIELD_Z * 2);
+      for (let i = 0; i < 30; i++) {
+        addDecoration(log, i % 2 ? 0xb98552 : 0xa87442, -FIELD_X + 1 + i * 2, -0.07, 0);
+      }
+      // 積み荷の木箱
+      for (const [x, z] of [[-12, -12], [12, -12], [-12, 12], [12, 12], [0, -20], [-20, 2], [20, -2]]) {
+        addSolid(x, z, 3, 1.5, 3, 0xcc9955);
+      }
+      // 帆柱と帆
+      addSolid(0, -8, 1, 8, 1, 0x775533);
+      addDecoration(new THREE.BoxGeometry(7, 4, 0.15), 0xfff8e8, 0, 5.5, -7.4);
+    },
+  },  { // 5: ラスボスのお城
+    title: "ステージ5 ラスボスのお城",
+    dragonBoss: true,
+    // 赤い夕やけと炎の雰囲気(空・地面・外の壁の色)
+    skyColor: 0xee6633,
+    groundColor: 0x5a3328,
+    wallColor: 0x7a3b30,
+    build() {
+      // 大広間の柱(左右対称)
+      for (const x of [-16, -8, 8, 16]) {
+        for (const z of [-10, 10]) {
+          addSolid(x, z, 2, 5, 2, 0x995544);
+        }
+      }
+      // 側室の壁
+      addSolid(-20, 0, 1, 4, 10, 0x883f33);
+      addSolid(20, 0, 1, 4, 10, 0x883f33);
+    },
+  },
+];
+
+// 指定した場所が障害物に重なっていたら、近くの空いている場所を返す
+function findFreeSpot([x, z]) {
+  const margin = 1;
+  const isFree = (px, pz) =>
+    Math.abs(px) < FIELD_X - 2 && Math.abs(pz) < FIELD_Z - 2 &&
+    !solids.some((s) =>
+      px > s.minX - margin && px < s.maxX + margin &&
+      pz > s.minZ - margin && pz < s.maxZ + margin
+    );
+  for (let dist = 0; dist <= 10; dist++) {
+    for (let i = 0; i < 8; i++) {
+      const px = x + Math.round(Math.cos((i * Math.PI) / 4)) * dist;
+      const pz = z + Math.round(Math.sin((i * Math.PI) / 4)) * dist;
+      if (isFree(px, pz)) return [px, pz];
+    }
+  }
+  return [x, z];
+}
+
+// ステージのマップを作り直す(外周の壁と障害物を置き、敵と銃とハートの場所を決める)
+function buildStageMap(idx) {
+  clearMap();
+  const st = STAGES[idx];
+  const wallH = st.sea ? 10 : WALL_H;
+  const show = !st.sea;
+  const wallColor = st.wallColor || 0xbbbbbb;
+  scene.background.setHex(st.skyColor || 0xaee2ff);
+  addSolid(0, -FIELD_Z, FIELD_X * 2 + WALL_T, wallH, WALL_T, wallColor, true, show);
+  addSolid(0, FIELD_Z, FIELD_X * 2 + WALL_T, wallH, WALL_T, wallColor, true, show);
+  addSolid(-FIELD_X, 0, WALL_T, wallH, FIELD_Z * 2 + WALL_T, wallColor, true, show);
+  addSolid(FIELD_X, 0, WALL_T, wallH, FIELD_Z * 2 + WALL_T, wallColor, true, show);
+  // 地面の色とマス目(指定がないステージは草の色)
+  ground.material.color.setHex(st.groundColor || 0x7fbf6a);
+  ground.position.y = st.sea ? -0.15 : 0;
+  grid.visible = !st.groundColor;
+  STAGES[idx].build();
+  enemySpots = ENEMY_SPOTS.map(findFreeSpot);
+  gunSpots = GUN_SPOTS.map(findFreeSpot);
+  healSpots = HEAL_SPOTS.map(findFreeSpot);
 }
 
 // 敵(頭の上に1~10の掛け算を表示。正解すると倒れる)
@@ -156,18 +324,21 @@ function randomProblem() {
   return { text: `${a} × ${b}`, answer: a * b };
 }
 
-function addEnemy(x, z, boss = false) {
+function addEnemy(x, z, boss = false, bossOpts = {}) {
+  const { radius: bossRadius = 5, flying: bossFlying = false, attack: bossAttack = "charge" } = bossOpts;
   const problem = randomProblem();
   // ボスは大きくて、体力500・動き回る範囲も広い
   const s = boss ? 1.5 : 1;
   const w = boss ? 2.4 : 1.2;
   const h = boss ? 3.2 : ENEMY_H;
+  const baseY = boss && bossFlying ? 1.8 : 0; // 空を飛ぶボスは地面から浮かせる
   // 敵は動くので壁・箱の当たり判定には入れない
   const { mesh, solid } = addSolid(x, z, w, h, w, boss ? 0x7722aa : 0xcc3333);
   solids.splice(solids.indexOf(solid), 1);
+  if (baseY) mesh.position.y = baseY + h / 2;
   const label = makeLabel(problem.text);
   label.scale.set(2.4 * s, 1.2 * s, 1);
-  label.position.set(x, h + s, z);
+  label.position.set(x, baseY + h + s, z);
   scene.add(label);
   const bar = makeHpBar();
   bar.sprite.scale.set(2.4 * s, 0.3 * s, 1);
@@ -176,9 +347,9 @@ function addEnemy(x, z, boss = false) {
   const hp = boss ? bossHp : problem.answer;
   const en = {
     mesh, label, bar, answer: problem.answer, hp, maxHp: hp, alive: true, fall: 0,
-    w, h, s, boss, stage: 0,
+    w, h, s, boss, stage: 0, baseY, attackType: bossAttack,
     homeX: x, homeZ: z,
-    radius: boss ? 5 : ENEMY_PATROL_RADIUS,
+    radius: boss ? bossRadius : ENEMY_PATROL_RADIUS,
     shotInterval: boss ? BOSS_SHOT_INTERVAL : ENEMY_SHOT_INTERVAL,
     phase: Math.random() * Math.PI * 2,
     mode: "patrol", modeTime: 0, dashDir: new THREE.Vector3(),
@@ -195,6 +366,24 @@ const bullets = [];
 const bulletGeo = new THREE.SphereGeometry(0.2, 8, 8);
 const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffdd00 });
 
+// ビーム攻撃(ねらいの赤い線・発射したビーム)の見た目
+const beamGeo = new THREE.BoxGeometry(1, 1, 1);
+function makeBeamMesh(color, opacity) {
+  const mesh = new THREE.Mesh(
+    beamGeo,
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity })
+  );
+  mesh.visible = false;
+  scene.add(mesh);
+  return mesh;
+}
+function aimBeamMesh(mesh, from, to, thickness) {
+  const dist = Math.max(0.01, from.distanceTo(to));
+  mesh.position.copy(from).lerp(to, 0.5);
+  mesh.scale.set(thickness, thickness, dist);
+  mesh.lookAt(to);
+}
+
 function shoot(from, to) {
   const mesh = new THREE.Mesh(bulletGeo, bulletMat);
   mesh.position.copy(from);
@@ -209,6 +398,7 @@ let maxHearts = 3;
 let invincible = 0;
 let gameOver = false;
 let started = false;
+let paused = false;
 
 // スタート画面: ボタン(またはEnter)でゲーム開始。そのままマウス操作に入る
 const startEl = document.getElementById("start");
@@ -217,6 +407,8 @@ function startGame(difficulty) {
   // えらんだ計算の種類(「すべて」なら4種類全部)
   const checked = [...document.querySelectorAll("#ops input[value]:checked")].map((el) => el.value);
   operators = checked.length ? checked : ["×"];
+  // 選んだ計算の種類をブラウザに保存して、次も同じ状態にする
+  localStorage.setItem("selectedOperators", JSON.stringify(operators));
   started = true;
   setupGame(difficulty);
   startEl.style.display = "none";
@@ -234,6 +426,13 @@ opBoxes.forEach((el) => {
   });
 });
 
+// 前に選んだ計算の種類があれば、最初からチェックしておく
+const savedOperators = JSON.parse(localStorage.getItem("selectedOperators") || "null");
+if (savedOperators) {
+  opBoxes.forEach((el) => (el.checked = savedOperators.includes(el.value)));
+  opsAll.checked = opBoxes.every((b) => b.checked);
+}
+
 document.querySelectorAll("[data-diff]").forEach((btn) => {
   btn.addEventListener("click", () => startGame(btn.dataset.diff));
 });
@@ -246,15 +445,16 @@ function drawHearts() {
 }
 drawHearts();
 document.getElementById("retry").addEventListener("click", () => location.reload());
+document.getElementById("clearRestart").addEventListener("click", () => location.reload());
 
 const HEAL_AMOUNT = 5; // まちがった銃で撃ったときの、敵の回復量
 const BOSS_POINTS = 1;
 
-// ポイントで強くなる(キー 1:体力 2:攻撃力 3:足の速さ)
+// ポイントで強くなる(一時停止中に、キー 1:体力 2:攻撃力 3:足の速さ、またはボタンで)
 let playerDamage = 5;
 let moveSpeed = SPEED;
 let points = 0;
-let wave = 1;
+let stage = 1;
 const upgrades = [
   { key: "1", name: "体力", level: 0, max: 5,
     apply() { maxHearts++; hearts++; drawHearts(); },
@@ -268,18 +468,8 @@ const upgrades = [
 ];
 const upgradeCost = (u) => 2 + u.level;
 
-function renderUpgrades() {
-  const rows = upgrades.map((u) => {
-    const cost = u.level >= u.max ? "MAX" : `${upgradeCost(u)}pt`;
-    return `<div>[${u.key}] ${u.name} Lv${u.level} (${u.info()}) … ${cost}</div>`;
-  });
-  document.getElementById("upgrades").innerHTML =
-    `<div>ウェーブ ${wave}</div><div>ポイント: ${points}</div>${rows.join("")}`;
-}
-
-window.addEventListener("keydown", (e) => {
-  if (!started || gameOver) return;
-  const u = upgrades.find((x) => x.key === e.key);
+function buyUpgrade(key) {
+  const u = upgrades.find((x) => x.key === key);
   if (!u) return;
   if (u.level >= u.max) {
     msg.textContent = `${u.name}はもう最大!`;
@@ -292,7 +482,62 @@ window.addEventListener("keydown", (e) => {
     msg.textContent = `${u.name}アップ! ${u.info()}`;
   }
   renderUpgrades();
+}
+
+function renderUpgrades() {
+  document.getElementById("upgrades").innerHTML =
+    `<div>ステージ ${stage}/${MAX_STAGE}</div><div>ポイント: ${points}</div><div>Pキーで一時停止/強化</div>`;
+
+  const rows = upgrades.map((u) => {
+    const maxed = u.level >= u.max;
+    const cost = maxed ? "MAX" : `${upgradeCost(u)}pt`;
+    const disabled = maxed || points < upgradeCost(u);
+    return `<div class="upgrade-row">
+      <span>[${u.key}] ${u.name} Lv${u.level} (${u.info()})</span>
+      <button type="button" data-upgrade="${u.key}" ${disabled ? "disabled" : ""}>${cost}で強化</button>
+    </div>`;
+  });
+  document.getElementById("pauseUpgrades").innerHTML =
+    `<div>ポイント: ${points}</div>${rows.join("")}`;
+}
+
+document.getElementById("pauseUpgrades").addEventListener("click", (e) => {
+  const key = e.target.dataset.upgrade;
+  if (key) buyUpgrade(key);
 });
+
+window.addEventListener("keydown", (e) => {
+  if (!started || gameOver || !paused) return;
+  buyUpgrade(e.key);
+});
+
+// 一時停止: Pキー、またはマウスロックが外れた(Escなど)ときに自動で入る
+function openPause() {
+  if (!started || gameOver || paused) return;
+  paused = true;
+  if (tutorial) tutorial.paused = true;
+  if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+  resetKeys();
+  renderUpgrades();
+  document.getElementById("pause").style.display = "flex";
+}
+
+function closePause() {
+  if (!paused) return;
+  paused = false;
+  document.getElementById("pause").style.display = "none";
+  renderer.domElement.requestPointerLock();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (!started || gameOver) return;
+  if (e.key === "p" || e.key === "P") {
+    if (paused) closePause();
+    else openPause();
+  }
+});
+
+document.getElementById("resume").addEventListener("click", closePause);
 
 // プレイヤーがダメージを受ける(ハートが1つ減る。しばらくは無敵)
 function damagePlayer() {
@@ -321,16 +566,6 @@ const player = new THREE.Mesh(
 player.castShadow = true;
 player.position.y = PLAYER_H / 2;
 scene.add(player);
-
-function overlaps(s) {
-  const p = player.position;
-  const r = PLAYER_W / 2;
-  return (
-    p.x + r > s.minX && p.x - r < s.maxX &&
-    p.y + PLAYER_H / 2 > s.minY && p.y - PLAYER_H / 2 < s.maxY &&
-    p.z + r > s.minZ && p.z - r < s.maxZ
-  );
-}
 
 // 手に持つ銃(答えを入力すると現れる)
 let loadedAnswer = null;
@@ -378,6 +613,23 @@ function overlapsPoint(q) {
   );
 }
 
+// パトロール中の敵が壁や柱にめり込んだら、はみ出した分だけ押し出す(baseYは空を飛ぶ敵の浮いている高さ)
+function pushOutOfSolids(pos, halfW, height, baseY = 0) {
+  for (const s of solids) {
+    const overlapX = Math.min(pos.x + halfW, s.maxX) - Math.max(pos.x - halfW, s.minX);
+    const overlapY = Math.min(baseY + height, s.maxY) - Math.max(baseY, s.minY);
+    const overlapZ = Math.min(pos.z + halfW, s.maxZ) - Math.max(pos.z - halfW, s.minZ);
+    if (overlapX <= 0 || overlapY <= 0 || overlapZ <= 0) continue;
+    if (overlapX <= overlapZ) {
+      const center = (s.minX + s.maxX) / 2;
+      pos.x += pos.x < center ? -overlapX : overlapX;
+    } else {
+      const center = (s.minZ + s.maxZ) / 2;
+      pos.z += pos.z < center ? -overlapZ : overlapZ;
+    }
+  }
+}
+
 let vy = 0;
 let onGround = true;
 const keys = {};
@@ -388,6 +640,18 @@ window.addEventListener("keydown", (e) => {
 });
 window.addEventListener("keyup", (e) => {
   keys[e.key] = false;
+});
+// フォーカスが外れたり、マウスロックが解除されたときにkeyupが発生しないことがあるので、
+// 押しっぱなし状態が残って勝手に動き続けないよう、ここでキー状態をリセットする
+function resetKeys() {
+  for (const k in keys) keys[k] = false;
+}
+window.addEventListener("blur", resetKeys);
+document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement !== renderer.domElement) {
+    resetKeys();
+    if (started && !gameOver) openPause();
+  }
 });
 const msg = document.getElementById("msg");
 
@@ -416,22 +680,16 @@ function holdGun(answer) {
   loadedAnswer = answer;
   gun.visible = true;
   gunLabel.material.map = makeLabel(String(answer)).material.map;
-  msg.textContent = `銃: ${answer} (右クリックで撃つ)`;
+  msg.textContent = `銃: ${answer} (${isTouch ? "撃つボタン" : "右クリック"}で撃つ)`;
 }
 
-// 敵の答えと同じ数字の銃を、フィールドのあちこちに置く
-const gunSpots = [
-  [-2, 4], [8, 3], [-12, -6], [12, 8], [-8, 14], [18, -12],
-  [-20, -15], [0, -20], [14, 20], [-18, 18], [24, 0], [-26, -5],
-];
-const enemySpots = [
-  [-5, -6], [4, -7], [15, -5], [-15, 5], [6, 15],
-  [-20, -18], [20, 15], [-10, 22], [22, -22], [-24, 10],
-];
+// 敵の答えと同じ数字の銃・敵・ハートを置く場所(ステージごとにbuildStageMapで切りかえる)
+let gunSpots = [];
+let enemySpots = [];
 
 // 回復アイテム(ハートの形)。ハートが減っているときに近づくと1つ回復
 const healItems = [];
-const healSpots = [[-6, 0], [16, -18], [-22, 20], [26, 12], [0, -12]];
+let healSpots = [];
 const heartGeo = (() => {
   const s = new THREE.Shape();
   s.moveTo(0.25, 0.25);
@@ -458,10 +716,11 @@ function addHealItem(x, z) {
 
 // 難易度ごとの敵の数とボスの体力
 const DIFFICULTIES = {
-  easy: { enemies: 2, bossHp: 200 },
-  normal: { enemies: 5, bossHp: 500 },
-  hard: { enemies: 10, bossHp: 1000 },
+  easy: { enemies: 2, bossHp: 200, noCharge: true, singleShot: true }, // 突進なし・ボスの弾は1つ
+  normal: { enemies: 2, bossHp: 200 },
+  hard: { enemies: 5, bossHp: 500, chargeThroughWalls: true },
 };
+const MAX_STAGE = STAGES.length; // 全5ステージ。最後のボスをたおすとゲームクリア
 
 // 難易度に合わせて敵と銃を配置する(スタート時に1回呼ぶ)
 let currentDiff = DIFFICULTIES.normal;
@@ -469,28 +728,33 @@ let bossSpawned = false;
 
 function setupGame(key) {
   currentDiff = DIFFICULTIES[key];
-  wave = 0;
-  startWave();
+  stage = 0;
+  startStage();
 }
 
-// 新しいウェーブ: 敵を並べなおす。ウェーブが進むほど敵が1体ずつ増え、ボスの体力も100ずつ増える
-function startWave() {
-  wave++;
+// 新しいステージ: マップを切りかえて敵を並べなおす。ステージが進むほど敵が1体ずつ増え、ボスの体力も100ずつ増える
+function startStage() {
+  stage++;
+  buildStageMap(stage - 1);
+  // ステージごとにマップの形が変わるので、プレイヤーをマップの中心(必ず壁の中)に戻す
+  player.position.set(0, PLAYER_H / 2, 0);
+  vy = 0;
+  onGround = true;
   for (const en of enemies) scene.remove(en.mesh);
   enemies.length = 0;
   for (const h of healItems) scene.remove(h.mesh);
   healItems.length = 0;
   bossSpawned = false;
-  bossHp = currentDiff.bossHp + 100 * (wave - 1);
+  bossHp = currentDiff.bossHp + 100 * (stage - 1);
   gunSpots.sort(() => Math.random() - 0.5);
   healSpots.slice(0, 3).forEach(([x, z]) => addHealItem(x, z));
-  const count = Math.min(enemySpots.length, currentDiff.enemies + wave - 1);
+  const count = Math.min(enemySpots.length, currentDiff.enemies + stage - 1);
   for (let i = 0; i < count; i++) {
     const en = addEnemy(enemySpots[i][0], enemySpots[i][1]);
     addGroundGun(gunSpots[i][0], gunSpots[i][1], en.answer);
   }
   renderUpgrades();
-  msg.textContent = `ウェーブ${wave} スタート`;
+  msg.textContent = `${STAGES[stage - 1].title} スタート`;
 }
 
 // ボスの答えの銃を置く(まちがいの銃も2丁まぜる)
@@ -508,6 +772,506 @@ function placeBossGuns(answer) {
     } while (wrong === answer);
     addGroundGun(gunSpots[i][0], gunSpots[i][1], wrong);
   }
+  // 生きている分身の答えの銃も置く(同じ答えは1丁だけ)
+  const cloneAnswers = new Set(enemies.filter((e) => e.alive && !e.boss).map((e) => e.answer));
+  cloneAnswers.delete(answer);
+  let n = 0;
+  for (const a of cloneAnswers) {
+    const spot = gunSpots[3 + (n++ % (gunSpots.length - 3))];
+    addGroundGun(spot[0], spot[1], a);
+  }
+}
+
+// スライムの見た目にする(つぶれた球に目を2つつける)
+const SLIME_COLOR = 0x44cc66;
+function makeSlime(en) {
+  const geo = new THREE.SphereGeometry(en.w / 2, 24, 16);
+  geo.scale(1.2, en.h / en.w, 1.2);
+  en.mesh.geometry = geo;
+  en.mesh.material.color.setHex(SLIME_COLOR);
+  en.mesh.material.transparent = true;
+  en.mesh.material.opacity = 0.85;
+  en.color = SLIME_COLOR;
+  // 目はプレイヤーから見えるように、4方向につける
+  const eyeGeo = new THREE.SphereGeometry(en.w * 0.07, 8, 8);
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x112211 });
+  for (let i = 0; i < 4; i++) {
+    for (const side of [-0.18, 0.18]) {
+      const eye = new THREE.Mesh(eyeGeo, eyeMat);
+      eye.position.set(side * en.w, en.h * 0.15, en.w * 0.55);
+      eye.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), (Math.PI / 2) * i);
+      en.mesh.add(eye);
+    }
+  }
+}
+
+// スライムのボスが、ちっちゃい分身を作り出す
+const CLONE_COUNT = 3;
+const CLONE_SIZE = 1;
+const CLONE_HP = 10;
+function spawnClones(boss) {
+  const limitX = FIELD_X - 5;
+  const limitZ = FIELD_Z - 5;
+  for (let i = 0; i < CLONE_COUNT; i++) {
+    const ang = (Math.PI * 2 * i) / CLONE_COUNT;
+    const x = Math.max(-limitX, Math.min(limitX, boss.mesh.position.x + Math.cos(ang) * 4));
+    const z = Math.max(-limitZ, Math.min(limitZ, boss.mesh.position.z + Math.sin(ang) * 4));
+    const clone = addEnemy(x, z);
+    clone.w = CLONE_SIZE;
+    clone.h = CLONE_SIZE;
+    clone.hp = CLONE_HP;
+    clone.maxHp = CLONE_HP;
+    clone.mesh.position.y = CLONE_SIZE / 2;
+    makeSlime(clone);
+    drawHpBar(clone);
+  }
+}
+
+// ===== タコのボス(いかだの外の海から攻撃してくる) =====
+const OCTOPUS_COLOR = 0xdd4466;
+const TENTACLE_INTERVAL = 5;   // 触手攻撃の間隔
+const TENTACLE_WARN = 1.2;     // 触手を振り上げてから振り下ろすまでの予告時間
+const TENTACLE_LOCK = 0.5;     // 振り下ろす何秒前にねらいが固定されるか
+const TENTACLE_SLAM = 0.25;    // 振り下ろすのにかかる時間
+const TENTACLE_STAY = 0.6;     // たたきつけたあと残っている時間
+const TENTACLE_RAISE = 0.9;    // 振り上げる角度
+const TENTACLE_SWEEP = 2;      // 横なぎで、いかだを端から端まで通る時間
+const TENTACLE_LENGTH = 95;    // いかだのどこにでも届く長さ
+const INK_INTERVAL = 8;        // すみをはく間隔
+const INK_SPEED = 18;
+const BLIND_TIME = 3;          // すみで前が見えなくなる秒数
+
+let tentacle = null;
+let inkBall = null;
+let blindTimer = 0;
+
+// すみがかかったときに画面をおおう黒いしみ
+const inkEl = document.createElement("div");
+inkEl.style.cssText = "position:fixed; inset:0; z-index:5; pointer-events:none; opacity:0;" +
+  "background: radial-gradient(circle at 50% 50%, #000 0 30%, transparent 55%)," +
+  "radial-gradient(circle at 20% 30%, #000 0 22%, transparent 36%)," +
+  "radial-gradient(circle at 80% 70%, #000 0 25%, transparent 40%)," +
+  "rgba(0, 0, 0, 0.8);";
+document.body.appendChild(inkEl);
+
+// 箱の敵をタコの見た目に変える
+function makeOctopus(en) {
+  en.octopus = true;
+  en.w = 5;
+  en.h = 6;
+  en.s = 2.5;
+  en.color = OCTOPUS_COLOR;
+  const head = new THREE.SphereGeometry(2.5, 24, 16);
+  head.scale(1, 1.2, 1);
+  en.mesh.geometry = head;
+  en.mesh.material.color.setHex(OCTOPUS_COLOR);
+  en.mesh.position.set(0, en.h / 2, FIELD_Z + 4);
+  // 目(いかだの方を向く)
+  for (const x of [-0.9, 0.9]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    eye.position.set(x, 0.4, -2.2);
+    const black = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 10), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+    black.position.z = -0.45;
+    eye.add(black);
+    en.mesh.add(eye);
+  }
+  // 足
+  const legGeo = new THREE.CylinderGeometry(0.5, 0.2, 3.5, 10);
+  for (let i = 0; i < 8; i++) {
+    const ang = (Math.PI * 2 * i) / 8;
+    const leg = new THREE.Mesh(legGeo, en.mesh.material);
+    leg.position.set(Math.cos(ang) * 2.6, -2.2, Math.sin(ang) * 2.6);
+    leg.rotation.set(Math.sin(ang) * -0.8, 0, Math.cos(ang) * 0.8);
+    en.mesh.add(leg);
+  }
+  en.label.scale.set(6, 3, 1);
+  en.bar.sprite.scale.set(6, 0.7, 1);
+  en.tentacleTimer = 3;
+  en.inkTimer = 6;
+}
+
+// プレイヤーがタコから見てどの角度にいるか(0がまっすぐ手前)
+function angleFrom(origin) {
+  return Math.atan2(player.position.x - origin.x, origin.z - player.position.z);
+}
+
+// 触手を出す(縦の振り下ろしか、横なぎかはランダム)
+function startTentacle(boss) {
+  const geo = new THREE.CylinderGeometry(0.4, 0.9, TENTACLE_LENGTH, 12);
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(0, 0, -TENTACLE_LENGTH / 2);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: OCTOPUS_COLOR }));
+  mesh.position.set(boss.mesh.position.x, 0.5, boss.mesh.position.z);
+  mesh.rotation.order = "YXZ"; // 向き(y)を決めてから、上下(x)に動かす
+  scene.add(mesh);
+  if (Math.random() < 0.5) {
+    // 縦: 振り上げて、プレイヤーをねらう
+    const angle = angleFrom(mesh.position);
+    mesh.rotation.set(TENTACLE_RAISE, -angle, 0);
+    tentacle = { mesh, type: "slam", t: 0, angle, hitChecked: false };
+    msg.textContent = "触手を振り上げた! 点滅したら横によけて!";
+  } else {
+    // 横: 右か左の端から出てくる
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    const angle = -1.6 * dir;
+    mesh.rotation.set(0, -angle, 0);
+    tentacle = { mesh, type: "sweep", t: 0, angle, dir };
+    msg.textContent = `触手が${dir > 0 ? "左" : "右"}から横に来る! タイミングよくジャンプ!`;
+  }
+}
+function octopusMove(en, dt, time) {
+  const pos = en.mesh.position;
+  pos.x = Math.sin(time * 0.4) * 8;
+  en.tentacleTimer -= dt;
+  en.inkTimer -= dt;
+  if (!tentacle && en.tentacleTimer <= 0) {
+    startTentacle(en);
+    en.tentacleTimer = TENTACLE_INTERVAL;
+  }
+  if (!inkBall && en.inkTimer <= 0) {
+    en.inkTimer = INK_INTERVAL;
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 12), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+    mesh.position.set(pos.x, 4, pos.z - 2.5);
+    scene.add(mesh);
+    const vel = player.position.clone().sub(mesh.position).normalize().multiplyScalar(INK_SPEED);
+    inkBall = { mesh, vel, life: 6 };
+    msg.textContent = "タコがすみをはいた! 横によけて!";
+  }
+}
+
+// 触手とすみを動かして、当たったかを調べる
+function updateOctopusAttacks(dt) {
+  if (tentacle && tentacle.type === "sweep") {
+    tentacle.t += dt;
+    const sweep = (tentacle.t - TENTACLE_WARN) / TENTACLE_SWEEP;
+    if (sweep < 0) {
+      // 予告中は点滅する
+      tentacle.mesh.visible = Math.floor(tentacle.t * 10) % 2 === 0;
+    } else {
+      tentacle.mesh.visible = true;
+      const before = tentacle.angle;
+      const now = tentacle.dir * (-1.6 + 3.2 * Math.min(1, sweep));
+      tentacle.angle = now;
+      tentacle.mesh.rotation.y = -now;
+      // 触手がプレイヤーの角度を通りすぎた瞬間、足が低ければ当たり
+      const target = angleFrom(tentacle.mesh.position);
+      const passed = (target - before) * tentacle.dir > 0 && (target - now) * tentacle.dir <= 0;
+      if (passed && player.position.y - PLAYER_H / 2 < 0.8) damagePlayer();
+      if (sweep >= 1) {
+        scene.remove(tentacle.mesh);
+        tentacle = null;
+      }
+    }
+  } else if (tentacle) {
+    tentacle.t += dt;
+    const slam = (tentacle.t - TENTACLE_WARN) / TENTACLE_SLAM;
+    if (tentacle.t < TENTACLE_WARN - TENTACLE_LOCK) {
+      // 振り上げている間はプレイヤーをねらう
+      tentacle.angle = angleFrom(tentacle.mesh.position);
+      tentacle.mesh.rotation.y = -tentacle.angle;
+    } else if (slam < 0) {
+      // ねらいが固定されたら点滅して知らせる
+      tentacle.mesh.visible = Math.floor(tentacle.t * 12) % 2 === 0;
+      msg.textContent = "触手が振り下ろされる! 横によけて!";
+    } else {
+      tentacle.mesh.visible = true;
+      tentacle.mesh.rotation.x = TENTACLE_RAISE * (1 - Math.min(1, slam));
+      // たたきつけた瞬間、触手の線の近くにいたら当たり
+      if (slam >= 1 && !tentacle.hitChecked) {
+        tentacle.hitChecked = true;
+        const dx = player.position.x - tentacle.mesh.position.x;
+        const dz = player.position.z - tentacle.mesh.position.z;
+        const side = Math.abs(dx * Math.cos(tentacle.angle) + dz * Math.sin(tentacle.angle));
+        if (side < 1.3) damagePlayer();
+      }
+      if (tentacle.t >= TENTACLE_WARN + TENTACLE_SLAM + TENTACLE_STAY) {
+        scene.remove(tentacle.mesh);
+        tentacle = null;
+      }
+    }
+  }
+  if (inkBall) {
+    inkBall.mesh.position.addScaledVector(inkBall.vel, dt);
+    inkBall.life -= dt;
+    const hit = inkBall.mesh.position.distanceTo(player.position) < 1.4;
+    if (hit) {
+      blindTimer = BLIND_TIME;
+      msg.textContent = "すみがかかって前が見えない!";
+    }
+    if (hit || inkBall.life <= 0 || inkBall.mesh.position.y < 0) {
+      scene.remove(inkBall.mesh);
+      inkBall = null;
+    }
+  }
+  blindTimer = Math.max(0, blindTimer - dt);
+  inkEl.style.opacity = Math.min(1, blindTimer); // 最後の1秒でだんだん見えてくる
+}
+
+// 触手・すみを片づける(ボスをたおしたときなど)
+function clearOctopusAttacks() {
+  if (tentacle) scene.remove(tentacle.mesh);
+  if (inkBall) scene.remove(inkBall.mesh);
+  tentacle = null;
+  inkBall = null;
+  blindTimer = 0;
+  inkEl.style.opacity = 0;
+}
+
+// 弾が当たる壁かどうか(海のステージの透明な壁は、弾は通りぬける)
+function blocksBullet(s) {
+  return !(s.boundary && STAGES[stage - 1].sea);
+}
+
+// ===== ドラゴンのボス(空を飛んで、ブレス・空からの突進・火の玉で攻撃する) =====
+const DRAGON_COLOR = 0x338855;
+const DRAGON_RAGE_COLOR = 0xcc2211;
+const DRAGON_FLY_Y = 8;          // ふだん飛んでいる高さ
+const DRAGON_BREATH_Y = 3.5;     // ブレスを吐くときの高さ
+const BREATH_WARN = 1.5;         // ブレスの予告時間
+const BREATH_TIME = 1.8;         // ブレスを吐いている時間
+const BREATH_RANGE = 40;         // ブレスが届く距離
+const BREATH_HALF_ANGLE = 0.2;   // ブレスの広がり(左右それぞれ。ラジアン)
+const BREATH_TURN = 0.3;         // ブレス中に向きを変える速さ
+const DIVE_WARN = 1.2;           // 突進の予告時間
+const DIVE_TIME = 0.8;           // 空から地面まで突っこむ時間
+const FIREBALL_INTERVAL = 3.5;   // 怒り状態の火の玉の間隔
+const FIREBALL_RADIUS = 3.5;
+const FIREBALL_WARN = 1.4;
+
+const flames = [];     // ブレスの炎の粒
+const fireballs = [];  // 怒り状態の火の玉
+let diveMarker = null; // 突進してくる場所の目印
+const flameGeo = new THREE.SphereGeometry(0.5, 8, 8);
+const flameMats = [0xff5511, 0xff9922, 0xffcc33].map(
+  (color) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8 })
+);
+
+// 地面に出す赤い円(危ない場所の目印)
+function makeDangerCircle(x, z, radius) {
+  const mesh = new THREE.Mesh(
+    new THREE.CircleGeometry(radius, 32),
+    new THREE.MeshBasicMaterial({ color: 0xff2222, transparent: true, opacity: 0.45 })
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(x, 0.06, z);
+  scene.add(mesh);
+  return mesh;
+}
+
+// 箱の敵をドラゴンの見た目に変える(顔は+zの向き)
+function makeDragon(en) {
+  en.dragon = true;
+  en.w = 4;
+  en.h = 3;
+  en.s = 2;
+  en.color = DRAGON_COLOR;
+  const body = new THREE.SphereGeometry(1.5, 20, 14);
+  body.scale(1, 0.9, 1.5);
+  en.mesh.geometry = body;
+  en.mesh.material.color.setHex(DRAGON_COLOR);
+  // 体と同じ色の部品をつける
+  const part = (geo, x, y, z, material = en.mesh.material) => {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    en.mesh.add(m);
+    return m;
+  };
+  part(new THREE.BoxGeometry(0.8, 0.8, 1.6), 0, 0.9, 2);      // 首
+  part(new THREE.BoxGeometry(1.4, 1.1, 1.6), 0, 1.4, 3);      // 頭
+  part(new THREE.ConeGeometry(0.7, 3.5, 10), 0, 0, -3.6).rotation.x = -Math.PI / 2; // しっぽ
+  const hornMat = new THREE.MeshStandardMaterial({ color: 0xeeddbb });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffee00 });
+  for (const side of [-1, 1]) {
+    part(new THREE.ConeGeometry(0.18, 0.9, 8), side * 0.45, 2.3, 2.7, hornMat);
+    part(new THREE.SphereGeometry(0.16, 8, 8), side * 0.45, 1.6, 3.8, eyeMat);
+  }
+  // 翼(羽ばたかせるので覚えておく)
+  en.wings = [-1, 1].map((side) => {
+    const geo = new THREE.BoxGeometry(4, 0.15, 2.2);
+    geo.translate(side * 2, 0, 0);
+    return part(geo, side * 1.2, 0.5, 0);
+  });
+  en.mesh.position.y = DRAGON_FLY_Y;
+  en.baseY = DRAGON_FLY_Y - en.h / 2;
+  en.label.scale.set(4.8, 2.4, 1);
+  en.bar.sprite.scale.set(4.8, 0.55, 1);
+  en.mode = "fly";
+  en.modeTime = 3;
+  en.nextAttack = "breath";
+  en.raged = false;
+  en.fireTimer = 1;
+}
+
+// 口からプレイヤーまでの間に障害物があるか(あればブレスは当たらない)
+function isHidden(from) {
+  const target = player.position;
+  const steps = Math.ceil(from.distanceTo(target) / 0.4);
+  const q = new THREE.Vector3();
+  for (let i = 1; i < steps; i++) {
+    q.copy(from).lerp(target, i / steps);
+    const blocked = solids.some((s) => !s.boundary &&
+      q.x > s.minX && q.x < s.maxX &&
+      q.y > s.minY && q.y < s.maxY &&
+      q.z > s.minZ && q.z < s.maxZ
+    );
+    if (blocked) return true;
+  }
+  return false;
+}
+
+function dragonMove(en, dt, time) {
+  const pos = en.mesh.position;
+  const baseColor = en.raged ? DRAGON_RAGE_COLOR : DRAGON_COLOR;
+  en.mesh.material.color.setHex(baseColor);
+  en.wings[0].rotation.z = -Math.sin(time * 6) * 0.4;
+  en.wings[1].rotation.z = Math.sin(time * 6) * 0.4;
+  const toPlayer = Math.atan2(player.position.x - pos.x, player.position.z - pos.z);
+
+  // 体力が半分になったら怒り状態
+  if (!en.raged && en.hp <= en.maxHp / 2) {
+    en.raged = true;
+    msg.textContent = "ドラゴンが怒った! 空から大きな火の玉が来る!";
+  }
+  if (en.raged) {
+    en.fireTimer -= dt;
+    if (en.fireTimer <= 0) {
+      en.fireTimer = FIREBALL_INTERVAL;
+      const x = player.position.x;
+      const z = player.position.z;
+      fireballs.push({ x, z, t: 0, marker: makeDangerCircle(x, z, FIREBALL_RADIUS), ball: null });
+    }
+  }
+
+  en.modeTime -= dt;
+  if (en.mode === "fly") {
+    // 空を大きく回りながら飛ぶ
+    const k = Math.min(1, dt * 1.5);
+    pos.x += (Math.cos(time * 0.5) * 12 - pos.x) * k;
+    pos.z += (Math.sin(time * 0.5) * 12 - pos.z) * k;
+    pos.y += (DRAGON_FLY_Y - pos.y) * k;
+    en.mesh.rotation.y = toPlayer;
+    if (en.modeTime <= 0) {
+      if (en.nextAttack === "dive" && !currentDiff.noCharge) {
+        en.mode = "diveWarn";
+        en.modeTime = DIVE_WARN;
+        en.target = new THREE.Vector3(player.position.x, en.h / 2, player.position.z);
+        diveMarker = makeDangerCircle(en.target.x, en.target.z, 3);
+        en.nextAttack = "breath";
+        msg.textContent = "ドラゴンが空から突っこんでくる! 赤い円から逃げて!";
+      } else {
+        en.mode = "breathWarn";
+        en.modeTime = BREATH_WARN;
+        en.nextAttack = "dive";
+        msg.textContent = "ドラゴンが息を吸いこんだ! 障害物にかくれて!";
+      }
+    }
+  } else if (en.mode === "breathWarn") {
+    pos.y += (DRAGON_BREATH_Y - pos.y) * Math.min(1, dt * 3);
+    en.mesh.rotation.y = toPlayer;
+    en.mesh.material.color.setHex(Math.floor(en.modeTime * 10) % 2 ? 0xff9922 : baseColor);
+    if (en.modeTime <= 0) {
+      en.mode = "breath";
+      en.modeTime = BREATH_TIME;
+    }
+  } else if (en.mode === "breath") {
+    // ゆっくりプレイヤーの方を向きながら炎を吐く
+    const diff = Math.atan2(Math.sin(toPlayer - en.mesh.rotation.y), Math.cos(toPlayer - en.mesh.rotation.y));
+    en.mesh.rotation.y += Math.max(-BREATH_TURN * dt, Math.min(BREATH_TURN * dt, diff));
+    const face = en.mesh.rotation.y;
+    const mouth = new THREE.Vector3(pos.x + Math.sin(face) * 3.8, pos.y + 1.2, pos.z + Math.cos(face) * 3.8);
+    // 炎の粒を飛ばす
+    for (let i = 0; i < 4; i++) {
+      const ang = face + (Math.random() * 2 - 1) * BREATH_HALF_ANGLE;
+      const mesh = new THREE.Mesh(flameGeo, flameMats[i % flameMats.length]);
+      mesh.position.copy(mouth);
+      scene.add(mesh);
+      const vel = new THREE.Vector3(Math.sin(ang) * 30, -2 - Math.random() * 5, Math.cos(ang) * 30);
+      flames.push({ mesh, vel, life: 1.2 });
+    }
+    // 当たり判定: 炎の広がりの中にいて、かくれていなければダメージ
+    const off = Math.atan2(player.position.x - pos.x, player.position.z - pos.z) - face;
+    const inCone = Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < BREATH_HALF_ANGLE;
+    const dist = Math.hypot(player.position.x - pos.x, player.position.z - pos.z);
+    if (inCone && dist < BREATH_RANGE && !isHidden(mouth)) damagePlayer();
+    if (en.modeTime <= 0) {
+      en.mode = "fly";
+      en.modeTime = 3;
+    }
+  } else if (en.mode === "diveWarn") {
+    en.mesh.rotation.y = Math.atan2(en.target.x - pos.x, en.target.z - pos.z);
+    if (en.modeTime <= 0) {
+      en.mode = "dive";
+      en.modeTime = DIVE_TIME;
+      en.diveFrom = pos.clone();
+    }
+  } else if (en.mode === "dive") {
+    pos.lerpVectors(en.diveFrom, en.target, Math.min(1, 1 - en.modeTime / DIVE_TIME));
+    if (en.modeTime <= 0) {
+      const near = Math.hypot(player.position.x - pos.x, player.position.z - pos.z) < 3.2;
+      if (near) damagePlayer();
+      scene.remove(diveMarker);
+      diveMarker = null;
+      en.mode = "stun"; // 地面に降りて、少しのあいだ動けない
+      en.modeTime = BOSS_STUN_TIME;
+      msg.textContent = "ドラゴンが地面に降りた! チャンス!";
+    }
+  } else {
+    en.mesh.material.color.setHex(0xaaaaaa);
+    if (en.modeTime <= 0) {
+      en.mode = "fly";
+      en.modeTime = 3;
+    }
+  }
+  en.baseY = pos.y - en.h / 2; // 頭の上の問題と体力バーを、体の高さに合わせる
+}
+
+// 炎の粒と火の玉を動かす
+function updateDragonAttacks(dt) {
+  for (let i = flames.length - 1; i >= 0; i--) {
+    const f = flames[i];
+    f.mesh.position.addScaledVector(f.vel, dt);
+    f.mesh.scale.addScalar(dt * 2);
+    f.life -= dt;
+    const q = f.mesh.position;
+    const hitSolid = solids.some((s) =>
+      q.x > s.minX && q.x < s.maxX && q.y > s.minY && q.y < s.maxY && q.z > s.minZ && q.z < s.maxZ
+    );
+    if (f.life <= 0 || q.y < 0 || hitSolid) {
+      scene.remove(f.mesh);
+      flames.splice(i, 1);
+    }
+  }
+  for (let i = fireballs.length - 1; i >= 0; i--) {
+    const f = fireballs[i];
+    f.t += dt;
+    if (!f.ball) {
+      if (f.t < FIREBALL_WARN) continue;
+      f.ball = new THREE.Mesh(new THREE.SphereGeometry(2, 16, 16), flameMats[0]);
+      f.ball.position.set(f.x, 20, f.z);
+      scene.add(f.ball);
+      continue;
+    }
+    f.ball.position.y -= 28 * dt;
+    if (f.ball.position.y > 1) continue;
+    const near = Math.hypot(player.position.x - f.x, player.position.z - f.z) < FIREBALL_RADIUS;
+    if (near) damagePlayer();
+    scene.remove(f.marker);
+    scene.remove(f.ball);
+    fireballs.splice(i, 1);
+  }
+}
+
+// 炎・火の玉・目印を片づける
+function clearDragonAttacks() {
+  for (const f of flames) scene.remove(f.mesh);
+  for (const f of fireballs) {
+    scene.remove(f.marker);
+    if (f.ball) scene.remove(f.ball);
+  }
+  if (diveMarker) scene.remove(diveMarker);
+  flames.length = 0;
+  fireballs.length = 0;
+  diveMarker = null;
 }
 
 // ボスの問題を新しいものに変える(前の問題の銃は使えなくなる)
@@ -523,7 +1287,18 @@ function newBossProblem(en) {
 
 function spawnBoss() {
   bossSpawned = true;
-  const boss = addEnemy(0, 16, true);
+  const st = STAGES[stage - 1];
+  const boss = addEnemy(0, 16, true, {
+    radius: st.bossRadius,
+    flying: st.bossFlying,
+    attack: st.bossAttack,
+  });
+  if (st.slimeBoss) {
+    boss.slime = true;
+    makeSlime(boss);
+  }
+  if (st.octopusBoss) makeOctopus(boss);
+  if (st.dragonBoss) makeDragon(boss);
   placeBossGuns(boss.answer);
   // ボス戦の前に、回復アイテムを追加で2つ置く
   healSpots.slice(3).forEach(([x, z]) => addHealItem(x, z));
@@ -540,7 +1315,16 @@ function defeat(en) {
   const left = enemies.filter((e) => e.alive).length;
   msg.textContent = left ? `たおした! +1pt 残り${left}体` : "全員たおした! +1pt";
   if (en.boss) {
-    msg.textContent = `ボスをたおした! +${BOSS_POINTS}pt まもなく次のウェーブ`;
+    clearOctopusAttacks();
+    clearDragonAttacks();
+    for (const other of enemies) {
+      if (!other.alive) continue;
+      other.alive = false;
+      other.fall = 1;
+      scene.remove(other.mesh);
+      scene.remove(other.label);
+      scene.remove(other.bar.sprite);
+    }
     for (const b of bullets) scene.remove(b.mesh);
     bullets.length = 0;
     for (const h of hazards) {
@@ -548,9 +1332,19 @@ function defeat(en) {
       if (h.rock) scene.remove(h.rock);
     }
     hazards.length = 0;
-    setTimeout(() => {
-      if (!gameOver) startWave();
-    }, 3000);
+    if (en.sightMesh) scene.remove(en.sightMesh);
+    if (en.beamMesh) scene.remove(en.beamMesh);
+    if (stage >= MAX_STAGE) {
+      msg.textContent = `ボスをたおした! +${BOSS_POINTS}pt ゲームクリア!`;
+      gameOver = true;
+      document.exitPointerLock();
+      document.getElementById("clear").style.display = "flex";
+    } else {
+      msg.textContent = `ボスをたおした! +${BOSS_POINTS}pt まもなく次のステージ`;
+      setTimeout(() => {
+        if (!gameOver) startStage();
+      }, 3000);
+    }
   } else if (!left && !bossSpawned) {
     spawnBoss();
   }
@@ -568,11 +1362,62 @@ function defeat(en) {
   }
 }
 
+// 管理者用: 一時停止画面のボタンで先に進む(ザコ戦中ならボス戦へ、ボス戦中なら次のステージへ)
+function adminClearStage() {
+  // ボスをたおして次のステージを待っている間は、何もしない(2つ進むのを防ぐ)
+  if (bossSpawned && !enemies.some((e) => e.boss && e.alive)) return;
+  // 敵・弾・落ちてくる岩・銃をぜんぶ片づける
+  for (const en of enemies) {
+    scene.remove(en.mesh);
+    scene.remove(en.label);
+    scene.remove(en.bar.sprite);
+    if (en.sightMesh) scene.remove(en.sightMesh);
+    if (en.beamMesh) scene.remove(en.beamMesh);
+  }
+  for (const b of [...bullets, ...playerBullets]) scene.remove(b.mesh);
+  bullets.length = 0;
+  playerBullets.length = 0;
+  for (const h of hazards) {
+    scene.remove(h.marker);
+    if (h.rock) scene.remove(h.rock);
+  }
+  hazards.length = 0;
+  for (const gg of groundGuns) scene.remove(gg.mesh);
+  groundGuns.length = 0;
+  loadedAnswer = null;
+  gun.visible = false;
+
+  enemies.length = 0;
+  clearOctopusAttacks();
+  clearDragonAttacks();
+
+  if (!bossSpawned) {
+    spawnBoss();
+    closePause();
+  } else if (stage >= MAX_STAGE) {
+    gameOver = true;
+    document.getElementById("pause").style.display = "none";
+    document.getElementById("clear").style.display = "flex";
+  } else {
+    startStage();
+    closePause();
+  }
+}
+
+document.getElementById("adminClear").addEventListener("click", () => {
+  if (paused && !gameOver) adminClearStage();
+});
+
 // 右クリックで銃を撃つ
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("mousedown", (e) => {
   if (e.button !== 2 || gameOver) return;
   if (document.pointerLockElement !== renderer.domElement) return;
+  shootGun();
+});
+
+// 持っている銃を撃つ(右クリックと、タブレットの「撃つ」ボタンで使う)
+function shootGun() {
   if (loadedAnswer === null) {
     msg.textContent = "先に銃を拾ってね";
     return;
@@ -586,7 +1431,7 @@ document.addEventListener("mousedown", (e) => {
   mesh.position.copy(camera.position).addScaledVector(dir, 0.6);
   scene.add(mesh);
   playerBullets.push({ mesh, vel: dir.multiplyScalar(PLAYER_BULLET_SPEED), life: 2, answer: loadedAnswer });
-});
+}
 
 window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -602,8 +1447,8 @@ function spawnRain(count) {
   for (let i = 0; i < count; i++) {
     const ang = Math.random() * Math.PI * 2;
     const dist = i === 0 ? 0 : 2 + Math.random() * 4;
-    const x = Math.max(-FIELD + 2, Math.min(FIELD - 2, player.position.x + Math.cos(ang) * dist));
-    const z = Math.max(-FIELD + 2, Math.min(FIELD - 2, player.position.z + Math.sin(ang) * dist));
+    const x = Math.max(-FIELD_X + 2, Math.min(FIELD_X - 2, player.position.x + Math.cos(ang) * dist));
+    const z = Math.max(-FIELD_Z + 2, Math.min(FIELD_Z - 2, player.position.z + Math.sin(ang) * dist));
     const marker = new THREE.Mesh(
       new THREE.CircleGeometry(RAIN_RADIUS, 24),
       new THREE.MeshBasicMaterial({ color: 0xff2222, transparent: true, opacity: 0.4 })
@@ -644,7 +1489,41 @@ function updateHazards(dt) {
   }
 }
 
-// ボスの動き: 通常は円を描いて歩く → たまに予備動作のあと突進。降ってくる攻撃も定期的に出す
+// ビームの狙いを示す赤い線(点滅)。ねらいはプレイヤーの体の高さへ
+function updateBeamSight(en) {
+  const pos = en.mesh.position;
+  if (!en.sightMesh) en.sightMesh = makeBeamMesh(0xff3333, 0.6);
+  // 発射の直前はねらいを動かさず、点滅をやめて太い線にする(よける合図)
+  if (en.modeTime <= BEAM_LOCK_TIME) {
+    en.sightMesh.visible = true;
+    en.sightMesh.scale.x = en.sightMesh.scale.y = 0.2;
+    msg.textContent = "ねらいが固定された! 横によけて!";
+    return;
+  }
+  const target = new THREE.Vector3(player.position.x, player.position.y + PLAYER_H * 0.3, player.position.z);
+  en.dashDir.copy(target).sub(pos).normalize();
+  en.sightMesh.visible = Math.floor(en.modeTime * 10) % 2 === 0;
+  aimBeamMesh(en.sightMesh, pos, target, 0.08);
+}
+
+// ビームを発射する: ねらいの線上にプレイヤーがいればダメージ。見た目のビームを長く伸ばす
+function fireBeam(en) {
+  if (en.sightMesh) en.sightMesh.visible = false;
+  const pos = en.mesh.position;
+  const dir = en.dashDir;
+  const toPlayer = player.position.clone().sub(pos);
+  const proj = toPlayer.dot(dir);
+  if (proj > 0) {
+    const closest = pos.clone().addScaledVector(dir, proj);
+    if (closest.distanceTo(player.position) < 1) damagePlayer();
+  }
+  if (!en.beamMesh) en.beamMesh = makeBeamMesh(0xff2222, 0.9);
+  en.beamMesh.visible = true;
+  const far = pos.clone().addScaledVector(dir, 60);
+  aimBeamMesh(en.beamMesh, pos, far, 0.4);
+}
+
+// ボスの動き: 通常は円を描いて歩く → たまに予備動作のあと突進(またはビーム)。降ってくる攻撃も定期的に出す
 function bossMove(en, dt, a) {
   const pos = en.mesh.position;
   const color = en.mesh.material.color;
@@ -663,19 +1542,38 @@ function bossMove(en, dt, a) {
     const k = Math.min(1, dt * 3);
     pos.x += (tx - pos.x) * k;
     pos.z += (tz - pos.z) * k;
-    color.setHex(BOSS_COLOR);
-    if (en.chargeTimer <= 0) {
+    color.setHex(en.color || BOSS_COLOR);
+    if (en.chargeTimer <= 0 && (en.attackType === "beam" || !currentDiff.noCharge)) {
       en.mode = "windup";
-      en.modeTime = BOSS_WINDUP;
-      msg.textContent = "ボスが突進してくる!";
+      en.modeTime = en.attackType === "beam" ? BOSS_WINDUP + BEAM_LOCK_TIME : BOSS_WINDUP;
+      msg.textContent = en.attackType === "beam" ? "ボスがビームをためている!" : "ボスが突進してくる!";
     }
   } else if (en.mode === "windup") {
     en.modeTime -= dt;
-    color.setHex(Math.floor(en.modeTime * 10) % 2 ? BOSS_ALERT_COLOR : BOSS_COLOR);
-    en.dashDir.set(player.position.x - pos.x, 0, player.position.z - pos.z).normalize();
+    color.setHex(Math.floor(en.modeTime * 10) % 2 ? BOSS_ALERT_COLOR : en.color || BOSS_COLOR);
+    if (en.attackType === "beam") {
+      updateBeamSight(en);
+    } else {
+      en.dashDir.set(player.position.x - pos.x, 0, player.position.z - pos.z).normalize();
+    }
     if (en.modeTime <= 0) {
-      en.mode = "charge";
-      en.modeTime = BOSS_CHARGE_MAX_TIME;
+      if (en.attackType === "beam") {
+        fireBeam(en);
+        en.mode = "beam";
+        en.modeTime = BEAM_FIRE_TIME;
+      } else {
+        en.mode = "charge";
+        en.modeTime = BOSS_CHARGE_MAX_TIME;
+      }
+    }
+  } else if (en.mode === "beam") {
+    en.modeTime -= dt;
+    color.setHex(BOSS_ALERT_COLOR);
+    if (en.modeTime <= 0) {
+      if (en.beamMesh) en.beamMesh.visible = false;
+      en.mode = "stun"; // ビームを撃ったあと、少しのあいだ動けない
+      en.modeTime = BOSS_STUN_TIME;
+      msg.textContent = "ボスがビームを撃ちおわった! チャンス!";
     }
   } else if (en.mode === "charge") {
     // 壁にぶつかるまでまっすぐ進む
@@ -685,7 +1583,11 @@ function bossMove(en, dt, a) {
     const prevZ = pos.z;
     pos.addScaledVector(en.dashDir, BOSS_CHARGE_SPEED * dt);
     const half = en.w / 2;
-    const hitWall = solids.some((s) =>
+    // むずかしいではボスの突進は障害物を貫通する(外周の壁だけで止まる)
+    const chargeSolids = currentDiff.chargeThroughWalls
+      ? solids.filter((s) => s.boundary)
+      : solids;
+    const hitWall = chargeSolids.some((s) =>
       s.maxY >= 2 &&
       pos.x + half > s.minX && pos.x - half < s.maxX &&
       pos.z + half > s.minZ && pos.z - half < s.maxZ
@@ -709,10 +1611,160 @@ function bossMove(en, dt, a) {
   }
 }
 
+// ===== チュートリアル(操作を1つずつ練習する) =====
+let tutorial = null; // チュートリアル中だけ使う
+const tutorialEl = document.getElementById("tutorial");
+const TUTORIAL_STEPS = [
+  { text: "マウスで見回して、WASDか矢印キーで歩いてみよう", done: () => tutorial.walked > 5 },
+  { text: "スペースキーでジャンプしてみよう", done: () => !onGround },
+  { text: "敵が出た! 頭の上の問題の答えが書いてある銃を拾おう", done: () => loadedAnswer !== null },
+  { text: "敵をねらって右クリック! 体力がなくなるまで撃とう", done: () => !enemies.some((e) => e.alive) },
+  { text: "Pキーで一時停止して、ポイントで強化してみよう。もう一度Pでもどる", done: () => tutorial.paused },
+  { text: "チュートリアルクリア! ボスの攻撃は、画面下のメッセージを見てよけよう", done: () => false },
+];
+
+function startTutorial() {
+  if (started) return;
+  started = true;
+  operators = ["×"];
+  currentDiff = DIFFICULTIES.easy;
+  tutorial = { step: 0, walked: 0, paused: false, lastPos: new THREE.Vector3() };
+  // 外周の壁だけの練習場を作る
+  stage = 1;
+  clearMap();
+  for (const side of [-1, 1]) {
+    addSolid(0, side * FIELD_Z, FIELD_X * 2 + WALL_T, WALL_H, WALL_T, 0xbbbbbb, true);
+    addSolid(side * FIELD_X, 0, WALL_T, WALL_H, FIELD_Z * 2 + WALL_T, 0xbbbbbb, true);
+  }
+  bossSpawned = true; // 敵をたおしてもボスは出さない
+  points = 2;         // 強化を試せるようにポイントを配る
+  renderUpgrades();
+  tutorial.lastPos.copy(player.position);
+  startEl.style.display = "none";
+  document.getElementById("adminClear").style.display = "none";
+  document.getElementById("tutorialEnd").style.display = "inline-block";
+  showTutorialStep();
+  renderer.domElement.requestPointerLock();
+}
+
+function showTutorialStep() {
+  tutorialEl.style.display = "block";
+  let text = TUTORIAL_STEPS[tutorial.step].text;
+  if (isTouch) {
+    // タブレットでは、操作の言い方を置きかえる
+    text = text
+      .replace("マウスで見回して、WASDか矢印キーで歩いて", "画面をなぞって見回して、左下のスティックで歩いて")
+      .replace("スペースキー", "ジャンプボタン")
+      .replace("右クリック", "撃つボタン")
+      .replace("Pキーで一時停止して", "一時停止ボタンを押して")
+      .replace("もう一度Pでもどる", "「ゲームにもどる」でもどる");
+  }
+  tutorialEl.textContent = `${tutorial.step + 1}/${TUTORIAL_STEPS.length} ${text}`;
+  if (tutorial.step === 2) {
+    // 動かず撃ってこない練習用の敵と、その答えの銃を置く
+    const en = addEnemy(0, -10);
+    en.radius = 0;
+    en.shotTimer = Infinity;
+    addGroundGun(4, -4, en.answer);
+  }
+  if (tutorial.step === TUTORIAL_STEPS.length - 1) {
+    tutorialEl.textContent += " (一時停止 →「チュートリアルを終わる」でスタート画面へ)";
+  }
+}
+
+// 今の課題ができたら次へ進む
+function updateTutorial() {
+  if (!tutorial) return;
+  tutorial.walked += Math.hypot(player.position.x - tutorial.lastPos.x, player.position.z - tutorial.lastPos.z);
+  tutorial.lastPos.copy(player.position);
+  if (!TUTORIAL_STEPS[tutorial.step].done()) return;
+  tutorial.step++;
+  tutorial.paused = false;
+  showTutorialStep();
+}
+
+document.getElementById("tutorialStart").addEventListener("click", startTutorial);
+document.getElementById("tutorialEnd").addEventListener("click", () => location.reload());
+
+// ===== タブレット用の操作(スティック・ボタン・指で見回す) =====
+const isTouch = window.matchMedia("(pointer: coarse)").matches;
+const stick = { x: 0, y: 0 }; // スティックのかたむき(-1〜1)
+
+function setupTouchControls() {
+  document.body.classList.add("touch");
+  // タブレットにはマウスロックがないので、何もしないようにする
+  renderer.domElement.requestPointerLock = () => {};
+  document.exitPointerLock = () => {};
+
+  // 左下のスティック: 指を動かした向きに移動する
+  const base = document.getElementById("stick");
+  const knob = document.getElementById("knob");
+  let stickId = null;
+  const moveStick = (e) => {
+    const rect = base.getBoundingClientRect();
+    const max = rect.width / 2;
+    let x = (e.clientX - rect.left - max) / max;
+    let y = (e.clientY - rect.top - max) / max;
+    const len = Math.max(1, Math.hypot(x, y));
+    stick.x = x / len;
+    stick.y = y / len;
+    knob.style.transform = `translate(${stick.x * max * 0.6}px, ${stick.y * max * 0.6}px)`;
+  };
+  const releaseStick = (e) => {
+    if (e.pointerId !== stickId) return;
+    stickId = null;
+    stick.x = 0;
+    stick.y = 0;
+    knob.style.transform = "";
+  };
+  base.addEventListener("pointerdown", (e) => {
+    stickId = e.pointerId;
+    base.setPointerCapture(e.pointerId);
+    moveStick(e);
+  });
+  base.addEventListener("pointermove", (e) => {
+    if (e.pointerId === stickId) moveStick(e);
+  });
+  base.addEventListener("pointerup", releaseStick);
+  base.addEventListener("pointercancel", releaseStick);
+
+  // 画面を指でなぞると見回す
+  let look = null;
+  const canvas = renderer.domElement;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!look) look = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!look || e.pointerId !== look.id || paused) return;
+    yaw -= (e.clientX - look.x) * 0.006;
+    pitch -= (e.clientY - look.y) * 0.006;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch));
+    look.x = e.clientX;
+    look.y = e.clientY;
+  });
+  const endLook = (e) => {
+    if (look && e.pointerId === look.id) look = null;
+  };
+  canvas.addEventListener("pointerup", endLook);
+  canvas.addEventListener("pointercancel", endLook);
+
+  // 右下のボタン
+  const jump = document.getElementById("jumpBtn");
+  jump.addEventListener("pointerdown", () => (keys[" "] = true));
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+    jump.addEventListener(type, () => (keys[" "] = false));
+  }
+  document.getElementById("shootBtn").addEventListener("pointerdown", () => {
+    if (started && !paused && !gameOver) shootGun();
+  });
+  document.getElementById("pauseBtn").addEventListener("click", openPause);
+}
+if (isTouch) setupTouchControls();
+
 const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (gameOver || !started) {
+  if (gameOver || !started || paused) {
     renderer.render(scene, camera);
     requestAnimationFrame(loop);
     return;
@@ -722,24 +1774,14 @@ function loop() {
   const pressed = (arrow, letter) => keys[arrow] || keys[letter] || keys[letter.toUpperCase()];
   const fwd = (pressed("ArrowUp", "w") ? 1 : 0) - (pressed("ArrowDown", "s") ? 1 : 0);
   const strafe = (pressed("ArrowRight", "d") ? 1 : 0) - (pressed("ArrowLeft", "a") ? 1 : 0);
-  const dx = (-Math.sin(yaw) * fwd + Math.cos(yaw) * strafe) * moveSpeed * dt;
-  const dz = (-Math.cos(yaw) * fwd - Math.sin(yaw) * strafe) * moveSpeed * dt;
+  // タブレットのスティックの分も足す
+  const moveF = fwd - stick.y;
+  const moveS = strafe + stick.x;
+  const dx = (-Math.sin(yaw) * moveF + Math.cos(yaw) * moveS) * moveSpeed * dt;
+  const dz = (-Math.cos(yaw) * moveF - Math.sin(yaw) * moveS) * moveSpeed * dt;
 
   player.position.x += dx;
-  for (const s of solids) {
-    if (!overlaps(s)) continue;
-    player.position.x = dx > 0
-      ? s.minX - PLAYER_W / 2
-      : s.maxX + PLAYER_W / 2;
-  }
-
   player.position.z += dz;
-  for (const s of solids) {
-    if (!overlaps(s)) continue;
-    player.position.z = dz > 0
-      ? s.minZ - PLAYER_W / 2
-      : s.maxZ + PLAYER_W / 2;
-  }
 
   // スペースキーでジャンプ(地面にいる時のみ)
   if (keys[" "] && onGround) {
@@ -755,17 +1797,33 @@ function loop() {
     vy = 0;
     onGround = true;
   }
+
+  // 壁・箱との当たり判定: めり込みが一番浅い軸方向だけに押し出す
+  // (X/Y/Zを別々に押し出す方式だと、斜めに壁へ寄ったときに押し出しが残ってしまい、
+  //  それを「上から降りてきて乗った」と誤判定して壁の上に登れてしまうバグがあった)
+  const r = PLAYER_W / 2;
   for (const s of solids) {
-    if (!overlaps(s)) continue;
-    if (vy > 0) {
+    const overlapX = Math.min(player.position.x + r, s.maxX) - Math.max(player.position.x - r, s.minX);
+    const overlapY = Math.min(player.position.y + PLAYER_H / 2, s.maxY) - Math.max(player.position.y - PLAYER_H / 2, s.minY);
+    const overlapZ = Math.min(player.position.z + r, s.maxZ) - Math.max(player.position.z - r, s.minZ);
+    if (overlapX <= 0 || overlapY <= 0 || overlapZ <= 0) continue;
+
+    if (overlapX <= overlapY && overlapX <= overlapZ) {
+      const center = (s.minX + s.maxX) / 2;
+      player.position.x += player.position.x < center ? -overlapX : overlapX;
+    } else if (overlapZ <= overlapY) {
+      const center = (s.minZ + s.maxZ) / 2;
+      player.position.z += player.position.z < center ? -overlapZ : overlapZ;
+    } else if (vy > 0) {
       // 頭をぶつけた
       player.position.y = s.minY - PLAYER_H / 2;
+      vy = 0;
     } else {
       // 箱の上に着地
       player.position.y = s.maxY + PLAYER_H / 2;
+      vy = 0;
       onGround = true;
     }
-    vy = 0;
   }
 
   // 倒された敵は横に倒れていく
@@ -812,24 +1870,33 @@ function loop() {
   for (const en of enemies) {
     if (!en.alive) continue;
     const a = time * ENEMY_PATROL_SPEED + en.phase;
-    if (en.boss) {
+    if (en.dragon) {
+      dragonMove(en, dt, time);
+    } else if (en.octopus) {
+      octopusMove(en, dt, time);
+    } else if (en.boss) {
       bossMove(en, dt, a);
+      // 突進中・ビーム中・スタン中はこの押し出しをしない(壁にぶつかって止まる動きは別で処理している)
+      if (en.mode === "patrol" || en.mode === "windup") {
+        pushOutOfSolids(en.mesh.position, en.w / 2, en.h, en.baseY);
+      }
     } else {
       en.mesh.position.x = en.homeX + Math.cos(a) * en.radius;
       en.mesh.position.z = en.homeZ + Math.sin(a) * en.radius;
+      pushOutOfSolids(en.mesh.position, en.w / 2, en.h, en.baseY);
     }
-    en.label.position.set(en.mesh.position.x, en.h + en.s, en.mesh.position.z);
-    en.bar.sprite.position.set(en.mesh.position.x, en.h + 0.25 * en.s, en.mesh.position.z);
+    en.label.position.set(en.mesh.position.x, en.baseY + en.h + en.s, en.mesh.position.z);
+    en.bar.sprite.position.set(en.mesh.position.x, en.baseY + en.h + 0.25 * en.s, en.mesh.position.z);
 
     en.shotTimer -= dt;
-    if (en.shotTimer <= 0 && (!en.boss || en.mode === "patrol")) {
+    if (en.shotTimer <= 0 && !en.octopus && !en.dragon && (!en.boss || en.mode === "patrol")) {
       en.shotTimer = en.shotInterval;
       if (en.mesh.position.distanceTo(player.position) < ENEMY_SHOT_RANGE) {
         const from = en.mesh.position.clone();
-        from.y = en.h * 0.7;
+        from.y = en.baseY + en.h * 0.7;
         shoot(from, player.position);
-        if (en.boss) {
-          // ボスは左右にもう2発ずつ、3方向に撃つ
+        if (en.boss && !currentDiff.singleShot) {
+          // ボスは左右にもう1発ずつ、3方向に撃つ(かんたんは1発だけ)
           const side = new THREE.Vector3(player.position.z - from.z, 0, from.x - player.position.x).normalize();
           for (const k of [-3, 3]) {
             shoot(from, player.position.clone().addScaledVector(side, k));
@@ -840,6 +1907,8 @@ function loop() {
   }
 
   updateHazards(dt);
+  updateOctopusAttacks(dt);
+  updateDragonAttacks(dt);
 
   // 弾の移動と当たり判定
   invincible = Math.max(0, invincible - dt);
@@ -852,7 +1921,7 @@ function loop() {
 
     let remove = b.life <= 0 || p.y < 0;
     if (!remove) {
-      remove = solids.some((s) =>
+      remove = solids.some((s) => blocksBullet(s) &&
         p.x > s.minX && p.x < s.maxX &&
         p.y > s.minY && p.y < s.maxY &&
         p.z > s.minZ && p.z < s.maxZ
@@ -875,7 +1944,7 @@ function loop() {
     b.life -= dt;
     const p = b.mesh.position;
 
-    let remove = b.life <= 0 || p.y < 0 || solids.some((s) =>
+    let remove = b.life <= 0 || p.y < 0 || solids.some((s) => blocksBullet(s) &&
       p.x > s.minX && p.x < s.maxX &&
       p.y > s.minY && p.y < s.maxY &&
       p.z > s.minZ && p.z < s.maxZ
@@ -885,7 +1954,8 @@ function loop() {
         if (!en.alive) continue;
         const e = en.mesh.position;
         const reach = en.w / 2 + 0.2;
-        if (Math.abs(p.x - e.x) < reach && Math.abs(p.z - e.z) < reach && p.y > 0 && p.y < en.h) {
+        if (Math.abs(p.x - e.x) < reach && Math.abs(p.z - e.z) < reach &&
+            (en.dragon ? Math.abs(p.y - e.y) < en.h / 2 + 0.2 : p.y > 0 && p.y < en.h)) {
           remove = true;
           if (en.answer === b.answer) {
             en.hp -= playerDamage;
@@ -894,11 +1964,14 @@ function loop() {
             else {
               msg.textContent = `ヒット! 残り体力 ${en.hp}`;
               // ボスは50削るごとに問題が変わる
-              const stage = Math.floor((en.maxHp - en.hp) / BOSS_STEP);
-              if (en.boss && stage > en.stage) {
-                en.stage = stage;
+              const bossDmgStage = Math.floor((en.maxHp - en.hp) / BOSS_STEP);
+              if (en.boss && bossDmgStage > en.stage) {
+                en.stage = bossDmgStage;
+                if (en.slime) spawnClones(en);
                 newBossProblem(en);
-                msg.textContent = `問題が変わった! 残り体力 ${en.hp}`;
+                msg.textContent = en.slime
+                  ? `スライムが分身した! 問題も変わった! 残り体力 ${en.hp}`
+                  : `問題が変わった! 残り体力 ${en.hp}`;
               }
             }
           } else {
@@ -916,6 +1989,8 @@ function loop() {
       playerBullets.splice(i, 1);
     }
   }
+
+  updateTutorial();
 
   // 一人称視点: カメラはプレイヤーの目の位置
   camera.position.set(player.position.x, player.position.y + EYE_OFFSET, player.position.z);
