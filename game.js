@@ -866,7 +866,7 @@ function addHealItem(x, z) {
 
 // 難易度ごとの敵の数とボスの体力
 const DIFFICULTIES = {
-  easy: { enemies: 2, bossHp: 200, noCharge: true, singleShot: true }, // 突進なし・ボスの弾は1つ
+  easy: { enemies: 2, bossHp: 200, noCharge: true, singleShot: true, noRain: true }, // 突進なし・ボスの弾は1つ・隕石なし
   normal: { enemies: 2, bossHp: 200, octopusShockwave: true }, // タコの衝撃波あり
   hard: { enemies: 5, bossHp: 500, chargeThroughWalls: true, octopusShockwave: true },
 };
@@ -1931,7 +1931,7 @@ function bossMove(en, dt, a) {
 
   en.chargeTimer -= dt;
   en.rainTimer -= dt;
-  if (en.rainTimer <= 0) {
+  if (en.rainTimer <= 0 && !currentDiff.noRain) {
     en.rainTimer = BOSS_RAIN_INTERVAL;
     spawnRain(3 + Math.min(en.stage, 3));
   }
