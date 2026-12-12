@@ -2090,6 +2090,8 @@ document.getElementById("tutorialEnd").addEventListener("click", () => location.
 // ===== タブレット用の操作(スティック・ボタン・指で見回す) =====
 const isTouch = window.matchMedia("(pointer: coarse)").matches;
 const stick = { x: 0, y: 0 }; // スティックのかたむき(-1〜1)
+const STICK_TURN_SPEED = 1.8; // スティックを左右にいっぱいたおしたとき、視点が回る速さ
+const STICK_TURN_DEAD = 0.25; // これより小さいかたむきでは、視点は回らない(まっすぐ進みやすくする)
 
 function setupTouchControls() {
   document.body.classList.add("touch");
@@ -2196,6 +2198,11 @@ function loop() {
   const pressed = (arrow, letter) => keys[arrow] || keys[letter] || keys[letter.toUpperCase()];
   const fwd = (pressed("ArrowUp", "w") ? 1 : 0) - (pressed("ArrowDown", "s") ? 1 : 0);
   const strafe = (pressed("ArrowRight", "d") ? 1 : 0) - (pressed("ArrowLeft", "a") ? 1 : 0);
+  // タブレット: スティックを左右にたおすと、視点もその向きに回る
+  if (Math.abs(stick.x) > STICK_TURN_DEAD) {
+    const tilt = stick.x - Math.sign(stick.x) * STICK_TURN_DEAD;
+    yaw -= (tilt / (1 - STICK_TURN_DEAD)) * STICK_TURN_SPEED * dt;
+  }
   // タブレットのスティックの分も足す
   const moveF = fwd - stick.y;
   const moveS = strafe + stick.x;
