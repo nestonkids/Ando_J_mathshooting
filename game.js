@@ -876,7 +876,7 @@ const DIFFICULTIES = {
   normal: { enemies: 2, bossHp: 200, octopusShockwave: true }, // タコの衝撃波あり
   hard: { enemies: 5, bossHp: 500, chargeThroughWalls: true, octopusShockwave: true },
   // 超！激むず: 一回ゲームクリアすると遊べる。隕石がふってくる間隔も短い
-  extreme: { enemies: 7, bossHp: 1000, chargeThroughWalls: true, octopusShockwave: true, rainInterval: 3 },
+  extreme: { enemies: 7, bossHp: 1000, chargeThroughWalls: true, octopusShockwave: true, rainInterval: 3, oneHeart: true },
 };
 const MAX_STAGE = STAGES.length; // 全5ステージ。最後のボスをたおすとゲームクリア
 
@@ -886,6 +886,12 @@ let bossSpawned = false;
 
 function setupGame(key) {
   currentDiff = DIFFICULTIES[key];
+  // 超！激むず: ハートは1つだけ。体力の強化もできない
+  if (currentDiff.oneHeart) {
+    maxHearts = hearts = 1;
+    upgrades.find((u) => u.name === "体力").max = 0;
+    drawHearts();
+  }
   stage = 0;
   startStage();
 }
