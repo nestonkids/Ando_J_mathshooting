@@ -94,11 +94,11 @@
   body.touch #ui { bottom: auto; top: 12px; }
   body.touch #tutorial { top: 150px; }
   #stick {
-    position: fixed; left: 32px; bottom: 32px; width: 150px; height: 150px; border-radius: 50%;
+    position: fixed; left: 32px; bottom: 32px; width: 230px; height: 230px; border-radius: 50%;
     background: rgba(0, 0, 0, 0.35); border: 3px solid rgba(255, 255, 255, 0.6);
   }
   #knob {
-    position: absolute; left: 45px; top: 45px; width: 60px; height: 60px; border-radius: 50%;
+    position: absolute; left: 65px; top: 65px; width: 100px; height: 100px; border-radius: 50%;
     background: rgba(255, 255, 255, 0.8); pointer-events: none;
   }
   #touch button {
@@ -107,6 +107,7 @@
   }
   #shootBtn { right: 32px; bottom: 120px; width: 110px; height: 110px; }
   #jumpBtn { right: 160px; bottom: 32px; width: 90px; height: 90px; }
+  #viewBtn { right: 170px; bottom: 140px; width: 70px; height: 70px; }
   #pauseBtn { right: 32px; bottom: 32px; width: 70px; height: 70px; }
 </style>
 </head>
@@ -117,7 +118,8 @@
     <li>敵の頭の上の問題を見て、答えが書いてある銃を探して拾おう</li>
     <li>銃は右クリックで撃つ(答えが合う敵にだけダメージ。まちがうと敵が回復!)</li>
     <li>移動: WASD または矢印キー / ジャンプ: スペース / 見回し: マウス</li>
-    <li>タブレット: 左のスティックで移動、画面をなぞって見回し、右のボタンで撃つ・ジャンプ・一時停止</li>
+    <li>タブレット: 左のスティックで移動、画面をなぞって見回し、画面をタップして撃つ(撃つボタンでもOK)、右のボタンでジャンプ・一時停止</li>
+    <li>Vキー(タブレットは「視点」ボタン)で、一人称と三人称(マリオが見える)を切りかえ</li>
     <li>ハートは3つ。敵の弾に当たると1つ減る</li>
     <li>敵を全部たおすとボスが登場! ボスをたおすと次のステージへ(全5ステージ)</li>
     <li>ステージごとに障害物が変わる: 1野外 → 2トンネル → 3都会の町 → 4橋の上 → 5ラスボスのお城</li>
@@ -149,6 +151,7 @@
   <div id="stick"><div id="knob"></div></div>
   <button id="shootBtn">撃つ</button>
   <button id="jumpBtn">ジャンプ</button>
+  <button id="viewBtn">視点</button>
   <button id="pauseBtn">停止<br>強化</button>
 </div>
 <div id="gameover">

@@ -326,8 +326,86 @@ function randomProblem() {
   return { text: `${a} × ${b}`, answer: a * b };
 }
 
+// ふつうの敵の見た目をステージごとに変える(前は +z 向き。四角い箱は消して、部品を貼りつける)
+// 1:豚 2:宇宙人 3:スライム 4:いか 5:ゴブリン
+function decorateEnemy(en) {
+  const kind = ["pig", "alien", "slime", "squid", "goblin"][Math.min(stage, 5) - 1] || "pig";
+  if (kind === "slime") {
+    makeSlime(en);
+    return;
+  }
+  en.mesh.material.visible = false; // 当たり判定用の箱は見えなくする
+  // 部品を追加する(y は地面からの高さで指定する。敵の中心は高さ0.8)
+  const part = (geo, color, x, y, z, rot = [0, 0, 0]) => {
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color }));
+    m.position.set(x, y - en.h / 2, z);
+    m.rotation.set(rot[0], rot[1], rot[2]);
+    m.castShadow = true;
+    en.mesh.add(m);
+    return m;
+  };
+  const ball = (r, sx = 1, sy = 1, sz = 1) => {
+    const g = new THREE.SphereGeometry(r, 14, 10);
+    g.scale(sx, sy, sz);
+    return g;
+  };
+
+  if (kind === "pig") {
+    const PINK = 0xffaabb, DARK = 0xee7799;
+    part(ball(0.5, 1, 0.85, 1.25), PINK, 0, 0.7, -0.05);             // 体
+    part(ball(0.4), PINK, 0, 1.05, 0.4);                              // 頭
+    part(new THREE.CylinderGeometry(0.2, 0.2, 0.15, 12), DARK, 0, 1.0, 0.78, [Math.PI / 2, 0, 0]); // はな
+    for (const s of [-1, 1]) {
+      part(ball(0.035), 0x442222, s * 0.07, 1.0, 0.86);               // はなの穴
+      part(ball(0.05), 0x111111, s * 0.17, 1.15, 0.74);               // 目
+      part(new THREE.ConeGeometry(0.13, 0.25, 6), DARK, s * 0.26, 1.42, 0.35, [0, 0, -s * 0.4]); // 耳
+      for (const zz of [-0.35, 0.3]) {
+        part(new THREE.BoxGeometry(0.17, 0.3, 0.17), DARK, s * 0.27, 0.15, zz); // 足
+      }
+    }
+    part(new THREE.TorusGeometry(0.08, 0.025, 6, 10), DARK, 0, 0.8, -0.7); // しっぽ
+  } else if (kind === "alien") {
+    const GREEN = 0x77dd77;
+    part(ball(0.4, 1, 1.25, 1), GREEN, 0, 1.15, 0);                   // 大きな頭
+    part(new THREE.ConeGeometry(0.22, 0.65, 10), 0x55aa55, 0, 0.5, 0, [Math.PI, 0, 0]); // 細い体
+    for (const s of [-1, 1]) {
+      part(ball(0.13, 1, 1.6, 0.6), 0x111122, s * 0.2, 1.2, 0.33, [0, 0, -s * 0.5]); // 大きな黒い目
+      part(new THREE.CylinderGeometry(0.04, 0.04, 0.5, 6), GREEN, s * 0.3, 0.55, 0.05, [0, 0, s * 0.3]); // うで
+      part(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 6), GREEN, s * 0.1, 0.12, 0); // 足
+    }
+    part(new THREE.CylinderGeometry(0.015, 0.015, 0.3, 5), GREEN, 0, 1.78, 0); // アンテナ
+    part(ball(0.06), 0xffee44, 0, 1.95, 0);
+  } else if (kind === "squid") {
+    const PINK = 0xffa090;
+    part(new THREE.ConeGeometry(0.38, 1.1, 14), PINK, 0, 1.0, 0);     // 三角の胴(先が上)
+    part(ball(0.34, 1, 0.8, 1), PINK, 0, 0.55, 0.05);                  // 頭
+    for (const s of [-1, 1]) {
+      part(ball(0.13), 0xffffff, s * 0.27, 0.65, 0.2);                 // 目
+      part(ball(0.06), 0x111111, s * 0.27, 0.65, 0.31);
+      part(new THREE.BoxGeometry(0.4, 0.04, 0.3), 0xff7766, s * 0.4, 1.3, 0, [0, 0, s * 0.5]); // ひれ
+    }
+    for (let i = 0; i < 8; i++) {                                      // 足(10本のうち8本)
+      const a = (Math.PI * 2 * i) / 8;
+      part(new THREE.CylinderGeometry(0.05, 0.03, 0.55, 6), 0xff7766, Math.cos(a) * 0.22, 0.2, Math.sin(a) * 0.22);
+    }
+  } else {
+    const SKIN = 0x5a9a3a;
+    part(new THREE.BoxGeometry(0.5, 0.55, 0.35), 0x7a5230, 0, 0.75, 0);   // 茶色い服
+    part(ball(0.3), SKIN, 0, 1.2, 0);                                       // 頭
+    part(ball(0.07, 1, 1, 1.3), 0xdd6644, 0, 1.15, 0.3);                    // はな
+    part(new THREE.BoxGeometry(0.2, 0.04, 0.04), 0x222222, 0, 1.06, 0.28);  // 口
+    for (const s of [-1, 1]) {
+      part(new THREE.ConeGeometry(0.1, 0.5, 8), SKIN, s * 0.38, 1.28, 0, [0, 0, -s * (Math.PI / 2 - 0.4)]); // とがった耳
+      part(ball(0.06), 0xffee00, s * 0.12, 1.27, 0.25);                     // 黄色い目
+      part(new THREE.BoxGeometry(0.12, 0.45, 0.12), SKIN, s * 0.34, 0.75, 0); // うで
+      part(new THREE.BoxGeometry(0.15, 0.4, 0.15), SKIN, s * 0.13, 0.2, 0);   // 足
+    }
+    part(new THREE.CylinderGeometry(0.05, 0.09, 0.6, 8), 0x8b5a2b, 0.36, 0.7, 0.2, [0.6, 0, 0]); // こんぼう
+  }
+}
+
 function addEnemy(x, z, boss = false, bossOpts = {}) {
-  const { radius: bossRadius = 5, flying: bossFlying = false, attack: bossAttack = "charge" } = bossOpts;
+  const { radius: bossRadius = 5, flying: bossFlying = false, attack: bossAttack = "charge", noLook = false } = bossOpts;
   const problem = randomProblem();
   // ボスは大きくて、体力500・動き回る範囲も広い
   const s = boss ? 1.5 : 1;
@@ -360,6 +438,7 @@ function addEnemy(x, z, boss = false, bossOpts = {}) {
   en.shotTimer = 1 + Math.random() * en.shotInterval;
   enemies.push(en);
   drawHpBar(en);
+  if (!boss && !noLook) decorateEnemy(en);
   return en;
 }
 
@@ -591,6 +670,50 @@ camera.add(gun);
 // 一人称視点: 自分の体は見えない。マウスで見回す(クリックで操作開始、Escで解除)
 player.visible = false;
 const EYE_OFFSET = 0.4;
+
+// 視点の切りかえ(Vキー / タブレットは視点ボタン)。false=一人称、true=三人称
+let thirdPerson = false;
+const THIRD_DISTANCE = 4.5; // 三人称のとき、プレイヤーの後ろに下がる距離
+function toggleView() {
+  thirdPerson = !thirdPerson;
+  msg.textContent = thirdPerson ? "三人称視点" : "一人称視点";
+}
+window.addEventListener("keydown", (e) => {
+  if (!started || gameOver || paused) return;
+  if (e.key === "v" || e.key === "V") toggleView();
+});
+
+// マリオ風のキャラクター(赤い帽子・青いオーバーオール・ひげ)。足元が地面の高さ
+const mario = new THREE.Group();
+function addMarioPart(geometry, color, x, y, z) {
+  const part = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color }));
+  part.position.set(x, y, z);
+  part.castShadow = true;
+  mario.add(part);
+  return part;
+}
+(function buildMario() {
+  const RED = 0xe52521, BLUE = 0x2a4fd6, SKIN = 0xffc8a0, BROWN = 0x6b3b1a, WHITE = 0xffffff, BLACK = 0x222222;
+  // 体(前は -z 向き)
+  addMarioPart(new THREE.BoxGeometry(0.6, 0.45, 0.4), BLUE, 0, 0.55, 0);        // オーバーオール
+  addMarioPart(new THREE.BoxGeometry(0.6, 0.18, 0.4), RED, 0, 0.8, 0);          // 赤いシャツ(肩)
+  addMarioPart(new THREE.BoxGeometry(0.5, 0.3, 0.34), BLUE, 0, 0.25, 0);        // ズボン
+  for (const side of [-1, 1]) {
+    addMarioPart(new THREE.BoxGeometry(0.24, 0.12, 0.38), BROWN, side * 0.14, 0.06, -0.04); // くつ
+    addMarioPart(new THREE.BoxGeometry(0.16, 0.34, 0.18), RED, side * 0.38, 0.62, 0);        // うで
+    addMarioPart(new THREE.SphereGeometry(0.11, 10, 10), WHITE, side * 0.38, 0.4, 0);        // 手ぶくろ
+    addMarioPart(new THREE.SphereGeometry(0.035, 6, 6), BLACK, side * 0.1, 1.0, -0.25);      // 目
+    addMarioPart(new THREE.BoxGeometry(0.1, 0.1, 0.05), 0xffdd33, side * 0.14, 0.7, -0.2);   // ボタン
+  }
+  // 頭・ぼうし・はな・ひげ
+  addMarioPart(new THREE.SphereGeometry(0.27, 16, 12), SKIN, 0, 0.98, 0);
+  addMarioPart(new THREE.BoxGeometry(0.56, 0.14, 0.56), RED, 0, 1.15, 0.02);
+  addMarioPart(new THREE.BoxGeometry(0.5, 0.05, 0.28), RED, 0, 1.08, -0.3);
+  addMarioPart(new THREE.SphereGeometry(0.07, 8, 8), SKIN, 0, 0.95, -0.28);
+  addMarioPart(new THREE.BoxGeometry(0.34, 0.06, 0.06), BROWN, 0, 0.88, -0.25);
+  mario.visible = false;
+  scene.add(mario);
+})();
 const hitEl = document.getElementById("hit");
 camera.rotation.order = "YXZ";
 let yaw = 0;
@@ -744,8 +867,8 @@ function addHealItem(x, z) {
 // 難易度ごとの敵の数とボスの体力
 const DIFFICULTIES = {
   easy: { enemies: 2, bossHp: 200, noCharge: true, singleShot: true }, // 突進なし・ボスの弾は1つ
-  normal: { enemies: 2, bossHp: 200 },
-  hard: { enemies: 5, bossHp: 500, chargeThroughWalls: true },
+  normal: { enemies: 2, bossHp: 200, octopusShockwave: true }, // タコの衝撃波あり
+  hard: { enemies: 5, bossHp: 500, chargeThroughWalls: true, octopusShockwave: true },
 };
 const MAX_STAGE = STAGES.length; // 全5ステージ。最後のボスをたおすとゲームクリア
 
@@ -870,7 +993,7 @@ function spawnClones(boss) {
     const ang = (Math.PI * 2 * i) / CLONE_COUNT;
     const x = Math.max(-limitX, Math.min(limitX, boss.mesh.position.x + Math.cos(ang) * 4));
     const z = Math.max(-limitZ, Math.min(limitZ, boss.mesh.position.z + Math.sin(ang) * 4));
-    const clone = addEnemy(x, z);
+    const clone = addEnemy(x, z, false, { noLook: true });
     clone.w = CLONE_SIZE;
     clone.h = CLONE_SIZE;
     clone.hp = CLONE_HP;
@@ -973,12 +1096,104 @@ function startTentacle(boss) {
     msg.textContent = `触手が${dir > 0 ? "左" : "右"}から横に来る! タイミングよくジャンプ!`;
   }
 }
+// ----- 衝撃波(ふつう・むずかしいのみ)-----
+// 触手をたたきつけた場所から、輪っかが広がる。地面にいると当たるので、タイミングよくジャンプ!
+const SHOCK_SPEED = 12;      // 輪が広がる速さ
+const SHOCK_WIDTH = 1.2;     // 輪の太さ
+const SHOCK_MAX = 70;        // ここまで広がったら消える
+const SHOCK_SAFE_HEIGHT = 0.8; // 足がこれより高ければジャンプでよけられる
+const BARRAGE_COUNT = 8;     // 連打の回数
+const BARRAGE_GAP = 0.6;     // 連打の間隔
+const STRIKE_WARN = 0.55;    // 連打の予告(赤い円)の時間
+const BARRAGE_INTERVAL = 15; // 体力半分以下での、連打の間隔
+const shockwaves = [];
+const strikes = [];
+let barrage = null;
+
+function spawnShockwave(x, z) {
+  const mesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.1, 0.1 + SHOCK_WIDTH, 48),
+    new THREE.MeshBasicMaterial({ color: 0xffee66, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(x, 0.12, z);
+  scene.add(mesh);
+  shockwaves.push({ mesh, x, z, radius: 0.5 });
+}
+
+// 連打の1発: 赤い円で予告してから、上からたたきつけて衝撃波を出す
+function spawnStrike(x, z) {
+  strikes.push({ x, z, t: 0, circle: makeDangerCircle(x, z, 1.8), pillar: null });
+}
+
+function updateShockwaves(dt) {
+  for (let i = shockwaves.length - 1; i >= 0; i--) {
+    const w = shockwaves[i];
+    const before = w.radius;
+    w.radius += SHOCK_SPEED * dt;
+    w.mesh.geometry.dispose();
+    w.mesh.geometry = new THREE.RingGeometry(Math.max(0, w.radius - SHOCK_WIDTH / 2), w.radius + SHOCK_WIDTH / 2, 48);
+    // 輪が今のフレームでプレイヤーの位置を通りすぎたら、足が低いときは当たり
+    const dist = Math.hypot(player.position.x - w.x, player.position.z - w.z);
+    const feet = player.position.y - PLAYER_H / 2;
+    if (dist > before - 0.6 && dist < w.radius + 0.6 && feet < SHOCK_SAFE_HEIGHT) damagePlayer();
+    if (w.radius > SHOCK_MAX) {
+      scene.remove(w.mesh);
+      shockwaves.splice(i, 1);
+    }
+  }
+}
+
+function updateStrikes(dt) {
+  // 連打: 一定の間隔で、プレイヤーの左右に交互にたたきつける
+  if (barrage) {
+    barrage.timer -= dt;
+    if (barrage.timer <= 0) {
+      barrage.timer = BARRAGE_GAP;
+      const x = Math.max(-FIELD_X + 2, Math.min(FIELD_X - 2, player.position.x + barrage.side * 2.5));
+      const z = Math.max(-FIELD_Z + 2, Math.min(FIELD_Z - 2, player.position.z));
+      spawnStrike(x, z);
+      barrage.side = -barrage.side;
+      barrage.left--;
+      if (barrage.left <= 0) barrage = null;
+    }
+  }
+  for (let i = strikes.length - 1; i >= 0; i--) {
+    const s = strikes[i];
+    s.t += dt;
+    if (!s.pillar && s.t >= STRIKE_WARN) {
+      // たたきつけた瞬間: 触手の柱を出して、衝撃波を発生させる
+      scene.remove(s.circle);
+      s.pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.6, 0.9, 7, 12),
+        new THREE.MeshStandardMaterial({ color: OCTOPUS_COLOR })
+      );
+      s.pillar.position.set(s.x, 3.5, s.z);
+      scene.add(s.pillar);
+      spawnShockwave(s.x, s.z);
+      if (Math.hypot(player.position.x - s.x, player.position.z - s.z) < 1.6) damagePlayer();
+    } else if (s.pillar && s.t >= STRIKE_WARN + 0.3) {
+      scene.remove(s.pillar);
+      strikes.splice(i, 1);
+    }
+  }
+}
+
 function octopusMove(en, dt, time) {
   const pos = en.mesh.position;
   pos.x = Math.sin(time * 0.4) * 8;
   en.tentacleTimer -= dt;
   en.inkTimer -= dt;
-  if (!tentacle && en.tentacleTimer <= 0) {
+  // 体力が半分以下になったら、ときどき連打(ふつう・むずかしいのみ)
+  if (currentDiff.octopusShockwave && en.hp <= en.maxHp / 2 && !barrage && !tentacle) {
+    en.barrageTimer = (en.barrageTimer === undefined ? 3 : en.barrageTimer) - dt;
+    if (en.barrageTimer <= 0) {
+      en.barrageTimer = BARRAGE_INTERVAL;
+      barrage = { left: BARRAGE_COUNT, timer: 0.5, side: 1 };
+      msg.textContent = "タコが連打してくる! 衝撃波をジャンプでよけて!";
+    }
+  }
+  if (!tentacle && !barrage && en.tentacleTimer <= 0) {
     startTentacle(en);
     en.tentacleTimer = TENTACLE_INTERVAL;
   }
@@ -1037,6 +1252,14 @@ function updateOctopusAttacks(dt) {
         const dz = player.position.z - tentacle.mesh.position.z;
         const side = Math.abs(dx * Math.cos(tentacle.angle) + dz * Math.sin(tentacle.angle));
         if (side < 1.3) damagePlayer();
+        // ふつう・むずかしい: たたきつけた場所から衝撃波が広がる
+        if (currentDiff.octopusShockwave) {
+          const a = tentacle.angle;
+          const along = dx * Math.sin(a) - dz * Math.cos(a);
+          const d = Math.max(6, Math.min(45, along));
+          spawnShockwave(tentacle.mesh.position.x + Math.sin(a) * d, tentacle.mesh.position.z - Math.cos(a) * d);
+          msg.textContent = "衝撃波! ジャンプでよけて!";
+        }
       }
       if (tentacle.t >= TENTACLE_WARN + TENTACLE_SLAM + TENTACLE_STAY) {
         scene.remove(tentacle.mesh);
@@ -1057,6 +1280,8 @@ function updateOctopusAttacks(dt) {
       inkBall = null;
     }
   }
+  updateStrikes(dt);
+  updateShockwaves(dt);
   blindTimer = Math.max(0, blindTimer - dt);
   inkEl.style.opacity = Math.min(1, blindTimer); // 最後の1秒でだんだん見えてくる
 }
@@ -1065,6 +1290,14 @@ function updateOctopusAttacks(dt) {
 function clearOctopusAttacks() {
   if (tentacle) scene.remove(tentacle.mesh);
   if (inkBall) scene.remove(inkBall.mesh);
+  for (const w of shockwaves) scene.remove(w.mesh);
+  shockwaves.length = 0;
+  for (const s of strikes) {
+    scene.remove(s.circle);
+    if (s.pillar) scene.remove(s.pillar);
+  }
+  strikes.length = 0;
+  barrage = null;
   tentacle = null;
   inkBall = null;
   blindTimer = 0;
@@ -1584,13 +1817,18 @@ function shootGun() {
     msg.textContent = "先に銃を拾ってね";
     return;
   }
-  const dir = new THREE.Vector3();
-  camera.getWorldDirection(dir);
+  // 視点に関係なく、プレイヤーの目の位置から、見ている向きに撃つ
+  const dir = new THREE.Vector3(
+    -Math.sin(yaw) * Math.cos(pitch),
+    Math.sin(pitch),
+    -Math.cos(yaw) * Math.cos(pitch)
+  );
+  const eye = new THREE.Vector3(player.position.x, player.position.y + EYE_OFFSET, player.position.z);
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.12, 8, 8),
     new THREE.MeshBasicMaterial({ color: 0x33ddff })
   );
-  mesh.position.copy(camera.position).addScaledVector(dir, 0.6);
+  mesh.position.copy(eye).addScaledVector(dir, 0.6);
   scene.add(mesh);
   playerBullets.push({ mesh, vel: dir.multiplyScalar(PLAYER_BULLET_SPEED), life: 2, answer: loadedAnswer });
 }
@@ -1894,7 +2132,7 @@ function setupTouchControls() {
   let look = null;
   const canvas = renderer.domElement;
   canvas.addEventListener("pointerdown", (e) => {
-    if (!look) look = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if (!look) look = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, time: performance.now() };
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!look || e.pointerId !== look.id || paused) return;
@@ -1907,7 +2145,15 @@ function setupTouchControls() {
   const endLook = (e) => {
     if (look && e.pointerId === look.id) look = null;
   };
-  canvas.addEventListener("pointerup", endLook);
+  // 画面をポンと押した(ほとんど動かさず、すぐ離した)ときは、球を発射する
+  canvas.addEventListener("pointerup", (e) => {
+    if (look && e.pointerId === look.id) {
+      const moved = Math.hypot(e.clientX - look.startX, e.clientY - look.startY);
+      const heldTime = performance.now() - look.time;
+      if (moved < 15 && heldTime < 400 && started && !paused && !gameOver) shootGun();
+    }
+    endLook(e);
+  });
   canvas.addEventListener("pointercancel", endLook);
 
   // 右下のボタン
@@ -1918,6 +2164,10 @@ function setupTouchControls() {
   }
   document.getElementById("shootBtn").addEventListener("pointerdown", () => {
     if (started && !paused && !gameOver) shootGun();
+  });
+  // 視点ボタン: 一人称と三人称を切りかえる
+  document.getElementById("viewBtn").addEventListener("pointerdown", () => {
+    if (started && !paused && !gameOver) toggleView();
   });
   // clickは2本目の指では反応しないので、pointerdownを使う(移動しながらでも押せる)
   document.getElementById("pauseBtn").addEventListener("pointerdown", (e) => {
@@ -2171,11 +2421,34 @@ function loop() {
 
   updateTutorial();
 
-  // 一人称視点: カメラはプレイヤーの目の位置
-  camera.position.set(player.position.x, player.position.y + EYE_OFFSET, player.position.z);
+  // カメラの位置: 一人称はプレイヤーの目、三人称は見ている向きの後ろ上
+  const eyeY = player.position.y + EYE_OFFSET;
   camera.rotation.set(pitch, yaw, 0);
+  if (thirdPerson) {
+    const back = new THREE.Vector3(
+      Math.sin(yaw) * Math.cos(pitch),
+      -Math.sin(pitch),
+      Math.cos(yaw) * Math.cos(pitch)
+    );
+    camera.position.set(player.position.x, eyeY + 0.6, player.position.z).addScaledVector(back, THIRD_DISTANCE);
+    // 外の壁より外に出ないようにする
+    camera.position.x = Math.max(-FIELD_X + 0.5, Math.min(FIELD_X - 0.5, camera.position.x));
+    camera.position.z = Math.max(-FIELD_Z + 0.5, Math.min(FIELD_Z - 0.5, camera.position.z));
+    camera.position.y = Math.max(0.3, camera.position.y);
+  } else {
+    camera.position.set(player.position.x, eyeY, player.position.z);
+  }
 
+  // マリオは三人称のときだけ見える(足元に合わせて、見ている向きに向ける)
+  mario.visible = thirdPerson;
+  mario.position.set(player.position.x, player.position.y - PLAYER_H / 2, player.position.z);
+  mario.rotation.y = yaw;
+
+  // 手に持つ銃は一人称のときだけ表示
+  const gunWasVisible = gun.visible;
+  if (thirdPerson) gun.visible = false;
   renderer.render(scene, camera);
+  gun.visible = gunWasVisible;
   requestAnimationFrame(loop);
 }
 loop();
