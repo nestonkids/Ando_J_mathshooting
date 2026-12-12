@@ -88,16 +88,18 @@
   /* タブレット用のボタンとスティック(指で操作する端末だけ表示) */
   #touch { display: none; }
   body.touch { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  body.touch canvas, #stick, #touch button { touch-action: none; }
+  body.touch canvas, #stick, #lookStick, #touch button { touch-action: none; }
   body.touch #touch { display: block; }
   body.touch #start { touch-action: pan-y; }
   body.touch #ui { bottom: auto; top: 12px; }
   body.touch #tutorial { top: 150px; }
-  #stick {
-    position: fixed; left: 32px; bottom: 32px; width: 230px; height: 230px; border-radius: 50%;
+  #stick, #lookStick {
+    position: fixed; bottom: 32px; width: 230px; height: 230px; border-radius: 50%;
     background: rgba(0, 0, 0, 0.35); border: 3px solid rgba(255, 255, 255, 0.6);
   }
-  #knob {
+  #stick { left: 32px; }
+  #lookStick { right: 32px; }
+  #knob, #lookKnob {
     position: absolute; left: 65px; top: 65px; width: 100px; height: 100px; border-radius: 50%;
     background: rgba(255, 255, 255, 0.8); pointer-events: none;
   }
@@ -105,10 +107,10 @@
     position: fixed; border-radius: 50%; border: 3px solid #fff; color: #fff;
     background: rgba(0, 0, 0, 0.45); font: bold 18px sans-serif;
   }
-  #shootBtn { right: 32px; bottom: 120px; width: 110px; height: 110px; }
-  #jumpBtn { right: 160px; bottom: 32px; width: 90px; height: 90px; }
-  #viewBtn { right: 170px; bottom: 140px; width: 70px; height: 70px; }
-  #pauseBtn { right: 32px; bottom: 32px; width: 70px; height: 70px; }
+  #shootBtn { right: 32px; bottom: 290px; width: 110px; height: 110px; }
+  #jumpBtn { right: 160px; bottom: 290px; width: 90px; height: 90px; }
+  #viewBtn { right: 170px; bottom: 400px; width: 70px; height: 70px; }
+  #pauseBtn { right: 32px; bottom: 420px; width: 70px; height: 70px; }
 </style>
 </head>
 <body>
@@ -118,7 +120,7 @@
     <li>敵の頭の上の問題を見て、答えが書いてある銃を探して拾おう</li>
     <li>銃は右クリックで撃つ(答えが合う敵にだけダメージ。まちがうと敵が回復!)</li>
     <li>移動: WASD または矢印キー / ジャンプ: スペース / 見回し: マウス</li>
-    <li>タブレット: 左のスティックで移動、画面をなぞって見回し、画面をタップして撃つ(撃つボタンでもOK)、右のボタンでジャンプ・一時停止</li>
+    <li>タブレット: 左のスティックで移動、右のスティックで見回し、画面をタップして撃つ(撃つボタンでもOK)、右のボタンでジャンプ・一時停止</li>
     <li>Vキー(タブレットは「視点」ボタン)で、一人称と三人称(マリオが見える)を切りかえ</li>
     <li>ハートは3つ。敵の弾に当たると1つ減る</li>
     <li>敵を全部たおすとボスが登場! ボスをたおすと次のステージへ(全5ステージ)</li>
@@ -149,6 +151,7 @@
 <div id="cross">+</div>
 <div id="touch">
   <div id="stick"><div id="knob"></div></div>
+  <div id="lookStick"><div id="lookKnob"></div></div>
   <button id="shootBtn">撃つ</button>
   <button id="jumpBtn">ジャンプ</button>
   <button id="viewBtn">視点</button>

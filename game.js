@@ -2054,7 +2054,7 @@ function showTutorialStep() {
   if (isTouch) {
     // タブレットでは、操作の言い方を置きかえる
     text = text
-      .replace("マウスで見回して、WASDか矢印キーで歩いて", "画面をなぞって見回して、左下のスティックで歩いて")
+      .replace("マウスで見回して、WASDか矢印キーで歩いて", "右下のスティックで見回して、左下のスティックで歩いて")
       .replace("スペースキー", "ジャンプボタン")
       .replace("右クリック", "撃つボタン")
       .replace("Pキーで一時停止して", "一時停止ボタンを押して")
@@ -2090,8 +2090,10 @@ document.getElementById("tutorialEnd").addEventListener("click", () => location.
 // ===== タブレット用の操作(スティック・ボタン・指で見回す) =====
 const isTouch = window.matchMedia("(pointer: coarse)").matches;
 const stick = { x: 0, y: 0 }; // スティックのかたむき(-1〜1)
-const STICK_TURN_SPEED = 1.8; // スティックを左右にいっぱいたおしたとき、視点が回る速さ
-const STICK_TURN_DEAD = 0.25; // これより小さいかたむきでは、視点は回らない(まっすぐ進みやすくする)
+const lookStick = { x: 0, y: 0 }; // 右の視点スティックのかたむき(-1〜1)
+const LOOK_SPEED_X = 2.2; // 左右に見回す速さ
+const LOOK_SPEED_Y = 1.5; // 上下に見回す速さ
+const LOOK_DEAD = 0.15;   // これより小さいかたむきは無視する
 
 function setupTouchControls() {
   document.body.classList.add("touch");
@@ -2099,37 +2101,46 @@ function setupTouchControls() {
   renderer.domElement.requestPointerLock = () => {};
   document.exitPointerLock = () => {};
 
-  // 左下のスティック: 指を動かした向きに移動する
-  const base = document.getElementById("stick");
-  const knob = document.getElementById("knob");
-  let stickId = null;
-  const moveStick = (e) => {
-    const rect = base.getBoundingClientRect();
-    const max = rect.width / 2;
-    let x = (e.clientX - rect.left - max) / max;
-    let y = (e.clientY - rect.top - max) / max;
-    const len = Math.max(1, Math.hypot(x, y));
-    stick.x = x / len;
-    stick.y = y / len;
-    knob.style.transform = `translate(${stick.x * max * 0.6}px, ${stick.y * max * 0.6}px)`;
+  // スティックを1本分作る。指のかたむきを value に入れ、真ん中にもどすための関数を返す
+  const setupStick = (baseId, knobId, value) => {
+    const base = document.getElementById(baseId);
+    const knob = document.getElementById(knobId);
+    let stickId = null;
+    const moveStick = (e) => {
+      const rect = base.getBoundingClientRect();
+      const max = rect.width / 2;
+      let x = (e.clientX - rect.left - max) / max;
+      let y = (e.clientY - rect.top - max) / max;
+      const len = Math.max(1, Math.hypot(x, y));
+      value.x = x / len;
+      value.y = y / len;
+      knob.style.transform = `translate(${value.x * max * 0.6}px, ${value.y * max * 0.6}px)`;
+    };
+    const reset = () => {
+      stickId = null;
+      value.x = 0;
+      value.y = 0;
+      knob.style.transform = "";
+    };
+    const release = (e) => {
+      if (e.pointerId === stickId) reset();
+    };
+    base.addEventListener("pointerdown", (e) => {
+      stickId = e.pointerId;
+      base.setPointerCapture(e.pointerId);
+      moveStick(e);
+    });
+    base.addEventListener("pointermove", (e) => {
+      if (e.pointerId === stickId) moveStick(e);
+    });
+    base.addEventListener("pointerup", release);
+    base.addEventListener("pointercancel", release);
+    return reset;
   };
-  const releaseStick = (e) => {
-    if (e.pointerId !== stickId) return;
-    stickId = null;
-    stick.x = 0;
-    stick.y = 0;
-    knob.style.transform = "";
-  };
-  base.addEventListener("pointerdown", (e) => {
-    stickId = e.pointerId;
-    base.setPointerCapture(e.pointerId);
-    moveStick(e);
-  });
-  base.addEventListener("pointermove", (e) => {
-    if (e.pointerId === stickId) moveStick(e);
-  });
-  base.addEventListener("pointerup", releaseStick);
-  base.addEventListener("pointercancel", releaseStick);
+
+  // 左下のスティックは移動、右下のスティックは視点
+  const resetMoveStick = setupStick("stick", "knob", stick);
+  const resetLookStick = setupStick("lookStick", "lookKnob", lookStick);
 
   // 画面を指でなぞると見回す
   let look = null;
@@ -2176,10 +2187,8 @@ function setupTouchControls() {
   document.getElementById("pauseBtn").addEventListener("pointerdown", (e) => {
     e.preventDefault();
     // 一時停止したら、スティックは真ん中にもどす
-    stickId = null;
-    stick.x = 0;
-    stick.y = 0;
-    knob.style.transform = "";
+    resetMoveStick();
+    resetLookStick();
     openPause();
   });
 }
@@ -2198,10 +2207,10 @@ function loop() {
   const pressed = (arrow, letter) => keys[arrow] || keys[letter] || keys[letter.toUpperCase()];
   const fwd = (pressed("ArrowUp", "w") ? 1 : 0) - (pressed("ArrowDown", "s") ? 1 : 0);
   const strafe = (pressed("ArrowRight", "d") ? 1 : 0) - (pressed("ArrowLeft", "a") ? 1 : 0);
-  // タブレット: スティックを左右にたおすと、視点もその向きに回る
-  if (Math.abs(stick.x) > STICK_TURN_DEAD) {
-    const tilt = stick.x - Math.sign(stick.x) * STICK_TURN_DEAD;
-    yaw -= (tilt / (1 - STICK_TURN_DEAD)) * STICK_TURN_SPEED * dt;
+  // タブレット: 右のスティックをたおした向きに、視点を回す
+  if (Math.hypot(lookStick.x, lookStick.y) > LOOK_DEAD) {
+    yaw -= lookStick.x * LOOK_SPEED_X * dt;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch - lookStick.y * LOOK_SPEED_Y * dt));
   }
   // タブレットのスティックの分も足す
   const moveF = fwd - stick.y;
