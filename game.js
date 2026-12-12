@@ -514,6 +514,12 @@ if (savedOperators) {
   opsAll.checked = opBoxes.every((b) => b.checked);
 }
 
+// 一回クリアしたことがあれば、超！激むずのボタンを出す
+const CLEARED_KEY = "mathShootingCleared"; // クリアしたことをブラウザに覚えておく名前
+if (localStorage.getItem(CLEARED_KEY)) {
+  document.getElementById("extremeBtn").style.display = "";
+}
+
 document.querySelectorAll("[data-diff]").forEach((btn) => {
   btn.addEventListener("click", () => startGame(btn.dataset.diff));
 });
@@ -869,6 +875,8 @@ const DIFFICULTIES = {
   easy: { enemies: 2, bossHp: 200, noCharge: true, singleShot: true, noRain: true }, // 突進なし・ボスの弾は1つ・隕石なし
   normal: { enemies: 2, bossHp: 200, octopusShockwave: true }, // タコの衝撃波あり
   hard: { enemies: 5, bossHp: 500, chargeThroughWalls: true, octopusShockwave: true },
+  // 超！激むず: 一回ゲームクリアすると遊べる。隕石がふってくる間隔も短い
+  extreme: { enemies: 7, bossHp: 1000, chargeThroughWalls: true, octopusShockwave: true, rainInterval: 3 },
 };
 const MAX_STAGE = STAGES.length; // 全5ステージ。最後のボスをたおすとゲームクリア
 
@@ -1729,6 +1737,11 @@ function defeat(en) {
       msg.textContent = `ボスをたおした! +${BOSS_POINTS}pt ゲームクリア!`;
       gameOver = true;
       document.exitPointerLock();
+      // はじめてのクリアなら、超！激むずが遊べるようになったことを知らせる
+      if (!localStorage.getItem(CLEARED_KEY)) {
+        localStorage.setItem(CLEARED_KEY, "1");
+        document.getElementById("unlockMsg").style.display = "block";
+      }
       document.getElementById("clear").style.display = "flex";
     } else {
       msg.textContent = `ボスをたおした! +${BOSS_POINTS}pt まもなく次のステージ`;
@@ -1932,7 +1945,7 @@ function bossMove(en, dt, a) {
   en.chargeTimer -= dt;
   en.rainTimer -= dt;
   if (en.rainTimer <= 0 && !currentDiff.noRain) {
-    en.rainTimer = BOSS_RAIN_INTERVAL;
+    en.rainTimer = currentDiff.rainInterval || BOSS_RAIN_INTERVAL;
     spawnRain(3 + Math.min(en.stage, 3));
   }
 
