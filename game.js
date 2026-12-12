@@ -1098,14 +1098,15 @@ function startTentacle(boss) {
 }
 // ----- 衝撃波(ふつう・むずかしいのみ)-----
 // 触手をたたきつけた場所から、輪っかが広がる。地面にいると当たるので、タイミングよくジャンプ!
-const SHOCK_SPEED = 12;      // 輪が広がる速さ
+const SHOCK_SPEED = 8;       // 輪が広がる速さ
 const SHOCK_WIDTH = 1.2;     // 輪の太さ
 const SHOCK_MAX = 70;        // ここまで広がったら消える
 const SHOCK_SAFE_HEIGHT = 0.8; // 足がこれより高ければジャンプでよけられる
 const BARRAGE_COUNT = 8;     // 連打の回数
-const BARRAGE_GAP = 0.6;     // 連打の間隔
+const BARRAGE_GAP = 0.9;     // 連打の間隔(ジャンプして着地できる長さ)
 const STRIKE_WARN = 0.55;    // 連打の予告(赤い円)の時間
 const BARRAGE_INTERVAL = 15; // 体力半分以下での、連打の間隔
+const SHOCK_KEEP_AWAY = 7;   // ふつうの振り下ろしは、プレイヤーよりこれだけ手前にたたきつける
 const shockwaves = [];
 const strikes = [];
 let barrage = null;
@@ -1145,13 +1146,13 @@ function updateShockwaves(dt) {
 }
 
 function updateStrikes(dt) {
-  // 連打: 一定の間隔で、プレイヤーの左右に交互にたたきつける
+  // 連打: 一定の間隔で、タコの近くの左右に交互にたたきつける
   if (barrage) {
     barrage.timer -= dt;
     if (barrage.timer <= 0) {
       barrage.timer = BARRAGE_GAP;
-      const x = Math.max(-FIELD_X + 2, Math.min(FIELD_X - 2, player.position.x + barrage.side * 2.5));
-      const z = Math.max(-FIELD_Z + 2, Math.min(FIELD_Z - 2, player.position.z));
+      const x = Math.max(-FIELD_X + 2, Math.min(FIELD_X - 2, barrage.x + barrage.side * 2));
+      const z = FIELD_Z - 3; // いかだの中の、タコに近い側
       spawnStrike(x, z);
       barrage.side = -barrage.side;
       barrage.left--;
@@ -1189,7 +1190,7 @@ function octopusMove(en, dt, time) {
     en.barrageTimer = (en.barrageTimer === undefined ? 3 : en.barrageTimer) - dt;
     if (en.barrageTimer <= 0) {
       en.barrageTimer = BARRAGE_INTERVAL;
-      barrage = { left: BARRAGE_COUNT, timer: 0.5, side: 1 };
+      barrage = { left: BARRAGE_COUNT, timer: 0.5, side: 1, x: pos.x };
       msg.textContent = "タコが連打してくる! 衝撃波をジャンプでよけて!";
     }
   }
@@ -1256,7 +1257,7 @@ function updateOctopusAttacks(dt) {
         if (currentDiff.octopusShockwave) {
           const a = tentacle.angle;
           const along = dx * Math.sin(a) - dz * Math.cos(a);
-          const d = Math.max(6, Math.min(45, along));
+          const d = Math.max(6, Math.min(45, along - SHOCK_KEEP_AWAY));
           spawnShockwave(tentacle.mesh.position.x + Math.sin(a) * d, tentacle.mesh.position.z - Math.cos(a) * d);
           msg.textContent = "衝撃波! ジャンプでよけて!";
         }
